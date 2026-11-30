@@ -45,6 +45,12 @@ target_include_directories(${target} PRIVATE ${GTEST_INCLUDE_DIRS} ${PHARE_PROJE
 target_link_libraries(${target} PRIVATE phare_core cppdict ${GTEST_LIBS})
 add_no_mpi_phare_test(${target} ${CMAKE_CURRENT_BINARY_DIR})
 
+set(target test-daughton-injection)
+add_executable(${target} test_daughton_injection.cpp)
+target_include_directories(${target} PRIVATE ${GTEST_INCLUDE_DIRS} ${PHARE_PROJECT_DIR})
+target_link_libraries(${target} PRIVATE phare_core ${GTEST_LIBS})
+add_no_mpi_phare_test(${target} ${CMAKE_CURRENT_BINARY_DIR})
+
 
 
 
