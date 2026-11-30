@@ -29,6 +29,7 @@
 #include "core/data/ions/ion_population/particle_pack.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_inflow.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_open.hpp"
+#include "core/numerics/boundary_condition/particle_boundary_condition_daughton.hpp"
 #include "core/numerics/ion_updater/ion_updater.hpp"
 #include "core/utilities/box/box.hpp"
 
@@ -63,6 +64,7 @@ using Particle_t    = ParticleArray::value_type;
 using Field_t       = Grid::field_type;
 using Inflow_t      = ParticleBoundaryConditionInflow<ParticleArray, Field_t, GridLayout>;
 using Open_t        = ParticleBoundaryConditionOpen<ParticleArray, Field_t, GridLayout>;
+using Daughton_t    = ParticleBoundaryConditionDaughton<ParticleArray, Field_t, GridLayout>;
 using Stage         = ParticleBoundaryStage;
 
 constexpr double dx = 0.1;
@@ -108,7 +110,7 @@ struct Patch
 
     Boxing_t boxing;
 
-    Patch(Box_t const& box, Box_t const& neighbour)
+    Patch(Box_t const& box, Box_t const& neighbour, bool const handsStraysOver = false)
         : layout{{dx, dx},
                  {static_cast<std::uint32_t>(box.shape()[0]),
                   static_cast<std::uint32_t>(box.shape()[1])},
@@ -140,7 +142,9 @@ struct Patch
         , boxing{layout,
                  {box, *(grow(box, GridLayout::options.particle_ghost_width) * neighbour)},
                  {},
-                 true} // root level: levelGhost is the stock
+                 true, // root level: levelGhost is the stock
+                 handsStraysOver ? FaceStrays<dim>{{{"protons", strayBoxes(faceGhostBox(), box)}}}
+                                 : FaceStrays<dim>{}}
     {
         E.set_on(em.E);
         B.set_on(em.B);
@@ -165,6 +169,21 @@ struct Patch
     {
         IonUpdater_t updater{dict["simulation"]["algo"]["ion_updater"]};
         updater.updatePopulations(ions, em, boxing, dt, UpdaterMode::all);
+    }
+
+    // the push of copies (part 1 of the step): moments only, the arrays do not move
+    void pushCopies()
+    {
+        IonUpdater_t updater{dict["simulation"]["algo"]["ion_updater"]};
+        updater.updatePopulations(ions, em, boxing, dt, UpdaterMode::domain_only);
+    }
+
+    double depositedDensity() const
+    {
+        double sum = 0.;
+        for (std::size_t i = 0; i < density.size(); ++i)
+            sum += density.data()[i];
+        return sum;
     }
 
     // the cells of this patch's x-lower face ghost box: what Refill empties (erase_in)
@@ -315,6 +334,40 @@ TEST(StockParticleNearASeam, openLeaverEnteringTheNeighbourIsHandedToIt)
     EXPECT_EQ(0u, countTracked(P.levelGhost));
     EXPECT_EQ(1u, exchanged(P, boxQ)); // the exchange gives it to Q
     EXPECT_EQ(0u, countTracked(P.domain) + countTracked(Q.domain) + exchanged(Q, boxP));
+}
+
+
+// Daughton face: only P drew this particle (its face cell), so it has no twin in Q. When it comes
+// in in Q's cells, P deposits it in both pushes (FaceStrays), then hands it over at Leavers.
+TEST(DaughtonStrayNearASeam, isDepositedOnceInEachPushThenHandedOver)
+{
+    for (bool const handsOver : {true, false})
+    {
+        Patch P{boxP, boxQ, handsOver};
+        Patch Q{boxQ, boxP, handsOver};
+        // a new particle outside P's face cell [0, 4], heading into Q's cell [0, 5]
+        P.levelGhost.push_back(Particle_t{tracked, {-1, 4}, {0.8, 0.8}, {v, v, 0.}});
+
+        P.pushCopies();
+        Q.pushCopies();
+        EXPECT_EQ(1u, countTracked(P.levelGhost)) << "the push of copies moves no array";
+        EXPECT_NEAR(handsOver ? tracked : 0., P.depositedDensity(), 1e-12)
+            << (handsOver ? "P deposits its stray" : "without stray boxes nobody deposits it");
+        EXPECT_NEAR(0., Q.depositedDensity(), 1e-12);
+
+        P.push();
+        Q.push();
+        EXPECT_EQ(1u, countTracked(P.levelGhost)); // kept: a stray (levelGhostIsStock)
+        EXPECT_EQ(0u, countTracked(Q.domain));
+        EXPECT_NEAR(handsOver ? tracked : 0., P.depositedDensity(), 1e-12);
+        EXPECT_NEAR(0., Q.depositedDensity(), 1e-12);
+
+        Daughton_t daughton{1., {0., 0., 0.}, {.1, .1, .1}, ParticleBoundaryInfo{"protons", 1, 1},
+                            DaughtonOptions{}};
+        P.leavers(daughton);
+        EXPECT_EQ(0u, countTracked(P.levelGhost));
+        EXPECT_EQ(1u, exchanged(P, boxQ)); // the exchange gives it to Q's domain, once
+    }
 }
 
 

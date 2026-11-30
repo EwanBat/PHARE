@@ -10,6 +10,7 @@
 #include "core/numerics/pusher/pusher_factory.hpp"
 #include "core/numerics/interpolator/interpolator.hpp"
 #include "core/numerics/boundary_condition/boundary_condition.hpp"
+#include "core/numerics/boundary_condition/face_strays.hpp"
 
 #include "initializer/data_provider.hpp"
 
@@ -132,6 +133,8 @@ struct UpdaterSelectionBoxing
     // true on the root level: there, levelGhostParticles is the stock beyond the physical faces,
     // not particles split from a coarser level (see inLevelGhostLayer)
     bool const levelGhostIsStock = false;
+    // root level: the stray boxes of the faces whose condition hands its strays over
+    FaceStrays<GridLayout::dimension> const faceStrays{};
     Box_t const domainBox = layout.AMRBox();
     Box_t const ghostBox  = grow(domainBox, partGhostWidth);
 
@@ -233,6 +236,11 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositDomain_(Ions& ion
                                 layout, boxing.inGhostBox, boxing.inOwnedDomain);
 
             interpolator_(enteredInDomain, pop.particleDensity(), pop.flux(), layout);
+
+            // stock copies that came in in a neighbour's cells: this patch holds the only copy
+            // (core::FaceStrays), so it deposits them
+            interpolator_(boxing.faceStrays.strays(pop, tmp_particles_), pop.particleDensity(),
+                          pop.flux(), layout);
         };
 
         // After this function is done domain particles overlaping ghost layers of neighbor patches
@@ -317,6 +325,11 @@ void IonUpdater<Ions, Electromag, GridLayout>::updateAndDepositAll_(Ions& ions,
 
             particleArray.erase(
                 makeRange(particleArray, inGhostLayerRange.iend(), particleArray.size()));
+
+            // strays: stock particles in a neighbour's cells, kept above (levelGhostIsStock).
+            // This patch deposits them now and hands them over at Leavers (core::FaceStrays)
+            interpolator_(boxing.faceStrays.strays(pop, particleArray), pop.particleDensity(),
+                          pop.flux(), layout);
         }
 
         interpolator_( //

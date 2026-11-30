@@ -17,6 +17,7 @@
 #include "amr/solvers/solver_hybrid_field_evolvers.hpp"
 #include "amr/physical_models/physical_model.hpp"
 #include "amr/messengers/hybrid_messenger_info.hpp"
+#include "amr/utilities/boundary/face_strays.hpp"
 
 #include <SAMRAI/hier/Patch.h>
 #include "SAMRAI/hier/PatchLevel.h"
@@ -157,7 +158,7 @@ private:
                    double const currentTime, double const newTime, core::UpdaterMode mode);
 
 
-    void make_boxes(hierarchy_t const& hierarchy, level_ptr const& level)
+    void make_boxes(hierarchy_t const& hierarchy, level_ptr const& level, HybridModel const& model)
     {
         auto& levelBoxing = boxing[level->getLevelNumber()] = LevelBoxing{level, {}};
 
@@ -169,19 +170,21 @@ private:
                     Boxing_t{amr::layoutFromPatch<GridLayout>(*patch),
                              amr::makeNonLevelGhostBoxFor<GridLayout>(*patch, neighbors),
                              amr::makeNonOwnedBoxesFor<GridLayout::dimension>(*patch, neighbors),
-                             level->getLevelNumber() == 0});
+                             level->getLevelNumber() == 0,
+                             amr::makeFaceStraysFor<GridLayout>(*patch, *model.boundaryManager,
+                                                                model.state.ions)});
                 !suc)
                 throw std::runtime_error("boxing map insertion failure");
     }
 
-    auto& setup_level(hierarchy_t const& hierarchy, int const levelNumber)
+    auto& setup_level(hierarchy_t const& hierarchy, int const levelNumber, HybridModel const& model)
     {
         auto level = hierarchy.getPatchLevel(levelNumber);
         // level may have been removed and re-created without a regrid notification
         auto const it            = boxing.find(levelNumber);
         bool const needsCreating = it == boxing.end() or it->second.level.lock() != level;
         if (needsCreating)
-            make_boxes(hierarchy, level);
+            make_boxes(hierarchy, level, model);
         return *level;
     }
 
@@ -395,7 +398,7 @@ void SolverPPC<HybridModel, AMR_Types>::advanceLevel(hierarchy_t const& hierarch
 
     auto& model       = dynamic_cast<HybridModel&>(level_model);
     auto& fromCoarser = dynamic_cast<HybridMessenger&>(fromCoarserMessenger);
-    auto& level       = setup_level(hierarchy, levelNumber);
+    auto& level       = setup_level(hierarchy, levelNumber, model);
 
     {
         // the only moment where the boundary conditions know the duration of the coming step

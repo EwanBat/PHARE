@@ -283,6 +283,14 @@ public:
     virtual bool actsAt(ParticleBoundaryStage const stage) const = 0;
 
     /**
+     * @brief True if this condition holds the only copy of its strays (stock particles that a push
+     * carries into a neighbour patch's cells) and hands them over at Leavers. The updater then
+     * deposits them in both pushes (core::FaceStrays). False where the neighbour holds a twin
+     * (inflow) or there is no stock.
+     */
+    virtual bool handsStraysOver() const { return false; }
+
+    /**
      * @brief Do the work of this moment of the step, in one box of ghost cells beyond a face.
      *
      * @param stage the moment of the step. actsAt(stage) is true.

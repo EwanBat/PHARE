@@ -34,6 +34,9 @@ public:
         return ParticleBoundaryConditionType::Open;
     }
 
+    //! its stock holds leavers, one copy each (see Leavers)
+    bool handsStraysOver() const override { return true; }
+
     void apply(ParticleBoundaryStage const stage, data_type& data,
                BoundaryLocation const /*location*/, Box<int, Super::dimension> const& ghostBox,
                GridLayoutT const& gridLayout, double const /*time*/,
