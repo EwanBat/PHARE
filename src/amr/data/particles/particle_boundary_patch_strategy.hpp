@@ -90,10 +90,11 @@ public:
      *
      * @param patch the patch. Nothing happens if it does not touch a physical face.
      * @param stage the moment of the step.
-     * @param time the time of the step.
+     * @param time the time of the stage (see core::ParticleBoundaryStage).
+     * @param dt the duration of the step, 0 outside a step.
      */
     void apply(SAMRAI::hier::Patch const& patch, core::ParticleBoundaryStage const stage,
-               double const time)
+               double const time, double const dt)
     {
         assertIDsSet_();
 
@@ -111,7 +112,7 @@ public:
                                *field_data_type::getField(patch, densityId_), flux};
 
                 condition->apply(stage, data, boundaryBox.location, boundaryBox.box,
-                                 field_data_type::getLayout(patch, densityId_), time);
+                                 field_data_type::getLayout(patch, densityId_), time, dt);
             });
     }
 

@@ -349,7 +349,8 @@ struct World
             auto& P = *patch.pops[r.pop];
             typename S::Condition_t::data_type data{P.domain, P.patchGhost, P.levelGhost,
                                                     *P.density, P.fluxE};
-            r.condition->apply(stage, data, r.location, r.ghostBox, patch.layout, time);
+            r.condition->apply(stage, data, r.location, r.ghostBox, patch.layout, time,
+                               /*dt=*/0.); // the inflow does not use dt
         }
     }
     void applyAll(Stage const stage, double const time)

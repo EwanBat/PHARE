@@ -3,6 +3,9 @@
 #include "core/data/particles/particle_array.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_inflow.hpp"
+#include "core/numerics/boundary_condition/particle_boundary_condition_none.hpp"
+#include "core/numerics/boundary_condition/particle_boundary_condition_open.hpp"
+#include "core/numerics/boundary_condition/particle_boundary_condition_reflective.hpp"
 
 #include "hybrid_bc_test_fixtures.hpp"
 
@@ -161,7 +164,7 @@ struct InflowMoments2D : testing::Test
                double const t = time)
     {
         auto data = dataOf(a, m);
-        condition.apply(stage, data, BoundaryLocation::XLower, ghostBox, layout, t);
+        condition.apply(stage, data, BoundaryLocation::XLower, ghostBox, layout, t, /*dt=*/0.);
     }
 
     static void expectSameParticles(ParticleArrayT const& a, ParticleArrayT const& b)
@@ -395,7 +398,7 @@ TEST_F(InflowMoments2D, momentsDepositsOnTheNodesOfTheFluxItIsGiven)
         }
         data_type data{arrays.domain, arrays.patchGhost, arrays.stock, *(&rho), F};
         inflow.apply(ParticleBoundaryStage::Moments, data, BoundaryLocation::XLower, ghostBox,
-                     layout, time);
+                     layout, time, /*dt=*/0.);
         depositExpected(*(&rhoRef), FRef);
         expectSame(rhoRef, rho, "n");
         for (std::size_t c = 0; c < 3; ++c)
@@ -480,7 +483,7 @@ std::vector<ParticleArray<2>::value_type> drawOnce(double const time, std::strin
     UsableTensorField<2, 1> F{"F", layout, HybridQuantity::Vector::V};
     InflowT::data_type data{domain, patchGhost, stock, *(&rho), F};
     inflow.apply(ParticleBoundaryStage::Init, data, BoundaryLocation::XLower, ghostBox, layout,
-                 time);
+                 time, /*dt=*/0.);
     return {stock.begin(), stock.end()};
 }
 
@@ -492,6 +495,30 @@ std::size_t countSame(auto const& a, auto const& b)
     return same;
 }
 } // namespace
+
+// StepStart is for conditions that need the duration of the coming step before anything moves
+// (the Daughton injection). None of these acts then: the step is unchanged for them.
+TEST(StepStart, noExistingConditionActsThen)
+{
+    using ParticleArrayT = ParticleArray<2>;
+    ParticleBoundaryConditionInflow<ParticleArrayT, Field2D, GridLayout2D> const inflow{
+        1., {1., 0., 0.}, {.3, .3, .3}, ParticleBoundaryInfo{"protons", 10, 1}};
+    ParticleBoundaryConditionOpen<ParticleArrayT, Field2D, GridLayout2D> const open;
+    ParticleBoundaryConditionReflective<ParticleArrayT, Field2D, GridLayout2D> const reflective;
+    ParticleBoundaryConditionNone<ParticleArrayT, Field2D, GridLayout2D> const none;
+
+    EXPECT_FALSE(inflow.actsAt(ParticleBoundaryStage::StepStart));
+    EXPECT_FALSE(open.actsAt(ParticleBoundaryStage::StepStart));
+    EXPECT_FALSE(reflective.actsAt(ParticleBoundaryStage::StepStart));
+    EXPECT_FALSE(none.actsAt(ParticleBoundaryStage::StepStart));
+
+    // the inflow still acts at every other stage
+    for (auto const stage : {ParticleBoundaryStage::Init, ParticleBoundaryStage::PredictedRefill,
+                             ParticleBoundaryStage::PredictedMoments, ParticleBoundaryStage::Refill,
+                             ParticleBoundaryStage::Moments, ParticleBoundaryStage::Leavers})
+        EXPECT_TRUE(inflow.actsAt(stage));
+}
+
 
 TEST(InflowKeyedDraws, sameKeySameParticlesAnyOtherKeyOtherParticles)
 {

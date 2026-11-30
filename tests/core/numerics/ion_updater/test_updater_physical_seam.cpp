@@ -182,7 +182,7 @@ struct Patch
     {
         typename Inflow_t::data_type data{domain, patchGhost, levelGhost, *(&density), fluxE};
         condition.apply(Stage::Leavers, data, BoundaryLocation::XLower, faceGhostBox(), layout,
-                        0.);
+                        0., dt);
     }
 
     // what the exchange does after sending

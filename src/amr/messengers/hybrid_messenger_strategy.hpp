@@ -134,7 +134,7 @@ namespace amr
 
         // apply the particle boundary conditions that act at this moment of the step
         virtual void applyParticleBoundaryConditions(IonsT& ions, level_t& level,
-                                                     double const time,
+                                                     double const time, double const dt,
                                                      core::ParticleBoundaryStage const stage)
             = 0;
 

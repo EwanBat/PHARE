@@ -308,7 +308,7 @@ namespace amr
             // particles), so draw it again
             if (isRegriddingL0)
                 applyParticleBoundaryConditions(hybridModel.state.ions, *level, initDataTime,
-                                                core::ParticleBoundaryStage::Init);
+                                                /*dt=*/0., core::ParticleBoundaryStage::Init);
 
             // levelGhostNew will be refined in next firstStep
 
@@ -422,6 +422,7 @@ namespace amr
          * that come from the coarser level, so it cannot also hold the stock of a face.
          */
         void applyParticleBoundaryConditions(IonsT& ions, level_t& level, double const time,
+                                             double const dt,
                                              core::ParticleBoundaryStage const stage) override
         {
             PHARE_LOG_SCOPE(1, "HybridHybridMessengerStrategy::applyParticleBoundaryConditions");
@@ -435,7 +436,7 @@ namespace amr
                 {
                     // the strategies were made in the order of the populations
                     assert(partBoundaryStrats_[i]->populationName() == ions[i].name());
-                    partBoundaryStrats_[i]->apply(*patch, stage, time);
+                    partBoundaryStrats_[i]->apply(*patch, stage, time, dt);
                 }
         }
 
@@ -701,7 +702,7 @@ namespace amr
 
             // first draw of the stock beyond the inflow faces
             applyParticleBoundaryConditions(hybridModel.state.ions, level, initDataTime,
-                                            core::ParticleBoundaryStage::Init);
+                                            /*dt=*/0., core::ParticleBoundaryStage::Init);
 
             // J ghosts need no filling here: J is computed locally by Ampere on
             // physical+1, exactly the layer the Ohm laplacian reads.

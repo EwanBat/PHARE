@@ -401,6 +401,15 @@ void SolverPPC<HybridModel, AMR_Types>::advanceLevel(hierarchy_t const& hierarch
     auto& fromCoarser = dynamic_cast<HybridMessenger&>(fromCoarserMessenger);
     auto& level       = setup_level(hierarchy, levelNumber);
 
+    {
+        // the only moment where the boundary conditions know the duration of the coming step
+        // before any particle moves (it can change every step with an adaptive time step)
+        PHARE_LOG_SCOPE(1, "SolverPPC::advanceLevel::particleBC::StepStart");
+        fromCoarser.applyParticleBoundaryConditions(model.state.ions, level, currentTime,
+                                                    newTime - currentTime,
+                                                    core::ParticleBoundaryStage::StepStart);
+    }
+
     predictor1_(level, model, fromCoarser, currentTime, newTime);
 
     average_(level, model, fromCoarser, currentTime, newTime);
@@ -659,7 +668,8 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
     for (auto const stage : stages)
     {
         PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::particleBC");
-        fromCoarser.applyParticleBoundaryConditions(ions, level, newTime, stage);
+        fromCoarser.applyParticleBoundaryConditions(ions, level, newTime, newTime - currentTime,
+                                                    stage);
     }
 
     // level ghost particles are deposited by one patch each, the border sums then add them up
@@ -695,7 +705,8 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
         {
             // must come before fillIonGhostParticles, which empties patchGhostParticles
             PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::particleBC::Leavers");
-            fromCoarser.applyParticleBoundaryConditions(ions, level, newTime, Stage::Leavers);
+            fromCoarser.applyParticleBoundaryConditions(ions, level, newTime,
+                                                        newTime - currentTime, Stage::Leavers);
         }
 
         fromCoarser.fillIonGhostParticles(ions, level, newTime);
