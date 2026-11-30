@@ -177,7 +177,8 @@ struct Patch
     void leavers(auto& condition)
     {
         typename Inflow_t::data_type data{domain, patchGhost, levelGhost, *(&density), flux};
-        condition.apply(Stage::Leavers, data, BoundaryLocation::XLower, faceGhostBox(), layout, 0.);
+        condition.apply(Stage::Leavers, data, BoundaryLocation::XLower, faceGhostBox(), layout, 0.,
+                        dt);
     }
 
     // what the exchange does after sending

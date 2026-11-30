@@ -186,7 +186,7 @@ struct Patch
     void rule(Stage const stage, double const time)
     {
         Inflow_t::data_type data{domain, patchGhost, levelGhost, *density, flux};
-        inflow.apply(stage, data, BoundaryLocation::XLower, stockBox, layout, time);
+        inflow.apply(stage, data, BoundaryLocation::XLower, stockBox, layout, time, /*dt=*/0.);
     }
 
     // one step as SolverPPC does it, without the exchange (no neighbour). The push of copies

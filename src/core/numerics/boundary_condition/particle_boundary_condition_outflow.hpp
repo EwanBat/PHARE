@@ -99,7 +99,7 @@ public:
 
     void apply(ParticleBoundaryStage const stage, data_type& data, BoundaryLocation const location,
                Box<int, dimension> const& ghostBox, GridLayoutT const& gridLayout,
-               double const /*time*/) override
+               double const /*time*/, double const /*dt*/) override
     {
         if (stage == ParticleBoundaryStage::Leavers)
         {

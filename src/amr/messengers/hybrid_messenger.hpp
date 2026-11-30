@@ -359,9 +359,10 @@ namespace amr
          * core::ParticleBoundaryStage for the list of moments and who acts when.
          */
         void applyParticleBoundaryConditions(IonsT& ions, level_t& level, double const time,
+                                             double const dt,
                                              core::ParticleBoundaryStage const stage)
         {
-            strat_->applyParticleBoundaryConditions(ions, level, time, stage);
+            strat_->applyParticleBoundaryConditions(ions, level, time, dt, stage);
         }
 
         /* -------------------------------------------------------------------------

@@ -125,7 +125,7 @@ namespace amr
         }
 
         void applyParticleBoundaryConditions(IonsT& /*ions*/, level_t& /*level*/,
-                                             double const /*time*/,
+                                             double const /*time*/, double const /*dt*/,
                                              core::ParticleBoundaryStage const /*stage*/) override
         {
         }
