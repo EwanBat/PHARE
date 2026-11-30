@@ -25,6 +25,7 @@ enum class ParticleBoundaryConditionType : int {
     Reflective,
     Open,
     Inflow,
+    Daughton,
 };
 
 

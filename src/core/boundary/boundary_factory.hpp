@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <concepts>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -95,6 +96,9 @@ public:
             case BoundaryType::Open: register_open_conditions_(boundary, quantities); break;
             case BoundaryType::SuperMagnetofastHybridInflow:
                 register_super_magnetofast_hybrid_inflow_conditions_(boundary, dict, quantities);
+                break;
+            case BoundaryType::DaughtonOpen:
+                register_daughton_open_conditions_(boundary, dict, quantities);
                 break;
             default: throw std::runtime_error("Boundary type not implemented.");
         }
@@ -387,6 +391,69 @@ private:
                 }
             }
             register_hybrid_inflow_particles_(boundary, data["populations"], quantities);
+        }
+    }
+
+    /** @brief Register boundary conditions to make a hybrid open face with the Daughton
+     *  injection (Daughton, Scudder & Karimabadi 2006).
+     *
+     *  Fields as an open face: zero-gradient B and E. Particles, population by population:
+     *
+     *      listed in data["populations"]   ->  Daughton: they leave freely, and come in from a
+     *                                          Maxwellian fitted inside, pulled toward the given
+     *                                          outside state (density, velocity, vth)
+     *      not listed                      ->  Open: their particles leave freely
+     *
+     *  Optional: tau_R (default 3) and tau_T (no key: no pull) in dx / vth, frozen (default
+     *  false: inject the given state, no fit).
+     */
+    static void register_daughton_open_conditions_(boundary_ptr_type& boundary,
+                                                   initializer::PHAREDict const& data,
+                                                   _model_menu_type const& quantities)
+    {
+        if constexpr (!IsHybridQuantity<physical_quantity_type>)
+            throw std::runtime_error("DaughtonOpen boundary type is only supported by the "
+                                     "hybrid model.");
+        else
+        {
+            if (!data.contains("populations"))
+                throw std::runtime_error("BoundaryFactory: DaughtonOpen requires 'populations'.");
+            auto const& listed = data["populations"];
+            for (auto const& [name, _] : listed)
+                if (std::none_of(quantities.populations.begin(), quantities.populations.end(),
+                                 [&](auto const& pop) { return pop.name == name; }))
+                    throw std::runtime_error("BoundaryFactory: DaughtonOpen lists population '"
+                                             + name + "', which the model does not have.");
+
+            register_hybrid_fields_<FieldBoundaryConditionType::DivergenceFreeTransverseNeumann,
+                                    FieldBoundaryConditionType::Neumann>(boundary, quantities);
+
+            if constexpr (!std::is_void_v<ParticleArrayT>)
+            {
+                DaughtonOptions options;
+                options.tauR   = cppdict::get_value(data, "tau_R", options.tauR);
+                options.tauT   = data.contains("tau_T")
+                                     ? data["tau_T"].template to<double>()
+                                     : std::numeric_limits<double>::infinity();
+                options.frozen = cppdict::get_value(data, "frozen", options.frozen);
+
+                for (auto const& pop : quantities.populations)
+                {
+                    if (listed.contains(pop.name))
+                    {
+                        auto const& outside = listed[pop.name];
+                        auto const density  = outside["density"].template to<double>();
+                        auto const v = initializer::parseDimXYZType<double, 3>(outside, "velocity");
+                        auto const vth = initializer::parseDimXYZType<double, 3>(outside, "vth");
+                        boundary->template registerParticleCondition<
+                            ParticleBoundaryConditionType::Daughton>(pop.name, density, v, vth,
+                                                                     pop, options);
+                    }
+                    else
+                        boundary->template registerParticleCondition<
+                            ParticleBoundaryConditionType::Open>(pop.name);
+                }
+            }
         }
     }
 

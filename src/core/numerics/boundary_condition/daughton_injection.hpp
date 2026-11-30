@@ -26,6 +26,7 @@
  *           the remainder kept for the next step)
  *       ──► crossingVelocity (Eqs. 9, 11, 13) ──► startPosition (outside the face, where the
  *           particle was at the start of the step: PHARE's push brings it in)
+ *       (maxwellianVelocity: the deposit-only ghost layer beyond the face)
  *
  * Units: velocities as in PHARE; a particle's weight w is a density (PHARE: w = n / ppc), so
  * sums of w are densities. P is the pressure divided by the mass: P_ab / n = vth_a^2 delta_ab for
@@ -311,12 +312,51 @@ inline double inwardSpeed(double const Uin, double const Vt, double const u)
 
 
 /**
- * @brief The velocity of a particle that crosses the face inward (Eqs. 9, 11, 13), drawn from the
- * drifting Maxwellian @p m.
+ * @brief Eqs. 11, 13: the two tangent components of a velocity, given its normal component
+ * @p vn, from the drifting Maxwellian @p m conditioned on it.
  *
- * The normal component comes from Eq. 9, the two others from the Maxwellian conditioned on it
- * (Eq. 11: first tangent given the normal; Eq. 13: second tangent given both), so a full
- * pressure tensor (off-diagonal terms) is kept.
+ * First tangent t1 = normal + 1 given the normal (Eq. 11), second t2 = normal + 2 given both
+ * (Eq. 13), cyclic, so a full pressure tensor (off-diagonal terms) is kept. With A the 2x2
+ * covariance of (normal, t1) and c the covariances of t2 with them, t2 has the mean
+ * U_t2 + c^T A^-1 d and the variance c22 - c^T A^-1 c.
+ *
+ * @param z1, z2 standard normal numbers.
+ */
+inline std::array<double, 3> withTangents(Moments const& m, std::size_t const normal,
+                                          double const vn, double const z1, double const z2)
+{
+    std::size_t const t1 = (normal + 1) % 3;
+    std::size_t const t2 = (normal + 2) % 3;
+    auto const C         = [&](std::size_t const a, std::size_t const b) {
+        return m.P[pairIndex(a, b)] / m.n; // covariance of the velocities
+    };
+    double const cnn = C(normal, normal), cn1 = C(normal, t1), cn2 = C(normal, t2);
+    double const c11 = C(t1, t1), c12 = C(t1, t2), c22 = C(t2, t2);
+
+    std::array<double, 3> v{};
+    v[normal]       = vn;
+    double const dn = vn - m.U[normal];
+
+    // Eq. 11
+    double const var1 = std::max(c11 - cn1 * cn1 / cnn, 0.);
+    v[t1]             = m.U[t1] + dn * cn1 / cnn + std::sqrt(var1) * z1;
+    double const d1   = v[t1] - m.U[t1];
+
+    // Eq. 13
+    double const detA = std::max(cnn * c11 - cn1 * cn1, std::numeric_limits<double>::min());
+    double const k_n  = (c11 * cn2 - cn1 * c12) / detA; // (A^-1 c)_normal
+    double const k_1  = (cnn * c12 - cn1 * cn2) / detA; // (A^-1 c)_t1
+    double const var2 = std::max(c22 - (cn2 * k_n + c12 * k_1), 0.);
+    v[t2]             = m.U[t2] + k_n * dn + k_1 * d1 + std::sqrt(var2) * z2;
+
+    return v;
+}
+
+
+/**
+ * @brief The velocity of a particle that crosses the face inward (Eqs. 9, 11, 13), drawn from the
+ * drifting Maxwellian @p m: the normal component from the flux-weighted half (Eq. 9), the
+ * tangents from the Maxwellian conditioned on it (withTangents).
  *
  * @param m the node's n, U, P (after safe()).
  * @param normal the direction of the face's normal: 0, 1 or 2 (x, y, z).
@@ -328,37 +368,23 @@ inline std::array<double, 3> crossingVelocity(Moments const& m, std::size_t cons
                                               double const inward, double const u,
                                               double const z1, double const z2)
 {
-    // work in (n, t1, t2) = (normal, normal + 1, normal + 2), cyclic
-    std::size_t const t1 = (normal + 1) % 3;
-    std::size_t const t2 = (normal + 2) % 3;
-    auto const C         = [&](std::size_t const a, std::size_t const b) {
-        return m.P[pairIndex(a, b)] / m.n; // covariance of the velocities
-    };
-    double const cnn = C(normal, normal), cn1 = C(normal, t1), cn2 = C(normal, t2);
-    double const c11 = C(t1, t1), c12 = C(t1, t2), c22 = C(t2, t2);
-
-    std::array<double, 3> v{};
-
-    // Eq. 9: along the normal, speed from the flux-weighted half, with the inward sign
-    double const Vt  = std::sqrt(2. * cnn);
+    double const Vt  = std::sqrt(2. * m.P[pairIndex(normal, normal)] / m.n);
     double const Uin = inward * m.U[normal];
-    v[normal]        = inward * inwardSpeed(Uin, Vt, u);
-    double const dn  = v[normal] - m.U[normal];
+    return withTangents(m, normal, inward * inwardSpeed(Uin, Vt, u), z1, z2);
+}
 
-    // Eq. 11: first tangent given the normal component
-    double const var1 = std::max(c11 - cn1 * cn1 / cnn, 0.);
-    v[t1]             = m.U[t1] + dn * cn1 / cnn + std::sqrt(var1) * z1;
-    double const d1   = v[t1] - m.U[t1];
 
-    // Eq. 13: second tangent given both. With A the 2x2 covariance of (normal, t1) and c the
-    // covariances of t2 with them: mean = U_t2 + c^T A^-1 d, variance = c22 - c^T A^-1 c
-    double const detA = std::max(cnn * c11 - cn1 * cn1, std::numeric_limits<double>::min());
-    double const k_n  = (c11 * cn2 - cn1 * c12) / detA; // (A^-1 c)_normal
-    double const k_1  = (cnn * c12 - cn1 * cn2) / detA; // (A^-1 c)_t1
-    double const var2 = std::max(c22 - (cn2 * k_n + c12 * k_1), 0.);
-    v[t2]             = m.U[t2] + k_n * dn + k_1 * d1 + std::sqrt(var2) * z2;
-
-    return v;
+/**
+ * @brief A velocity of the full drifting Maxwellian @p m (no flux weight): the particles of the
+ * deposit-only ghost layer, which only fill the outer half of the face node.
+ *
+ * @param zn, z1, z2 standard normal numbers.
+ */
+inline std::array<double, 3> maxwellianVelocity(Moments const& m, std::size_t const normal,
+                                                double const zn, double const z1, double const z2)
+{
+    double const vn = m.U[normal] + std::sqrt(m.P[pairIndex(normal, normal)] / m.n) * zn;
+    return withTangents(m, normal, vn, z1, z2);
 }
 
 

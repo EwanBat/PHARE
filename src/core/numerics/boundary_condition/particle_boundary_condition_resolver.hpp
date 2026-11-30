@@ -2,6 +2,7 @@
 #define PHARE_CORE_NUMERICS_PARTICLE_BOUNDARY_CONDITION_RESOLVER
 
 #include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
+#include "core/numerics/boundary_condition/particle_boundary_condition_daughton.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_inflow.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_none.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_open.hpp"
@@ -39,6 +40,13 @@ struct ParticleBoundaryConditionSelector<ParticleBoundaryConditionType::Inflow>
 {
     template<typename ParticleArrayT, typename FieldT, typename GridLayoutT>
     using type = ParticleBoundaryConditionInflow<ParticleArrayT, FieldT, GridLayoutT>;
+};
+
+template<>
+struct ParticleBoundaryConditionSelector<ParticleBoundaryConditionType::Daughton>
+{
+    template<typename ParticleArrayT, typename FieldT, typename GridLayoutT>
+    using type = ParticleBoundaryConditionDaughton<ParticleArrayT, FieldT, GridLayoutT>;
 };
 
 template<ParticleBoundaryConditionType type, typename ParticleArrayT, typename FieldT,

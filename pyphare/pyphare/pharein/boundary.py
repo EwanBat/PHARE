@@ -254,7 +254,7 @@ def check_ghost_layer_crossing(boundaries, time_step, dl, interp_order):
     if time_step is None:
         return
     for location, bc in boundaries.items():
-        if not isinstance(bc, SuperMagnetofastHybridInflowBoundary):
+        if not isinstance(bc, (SuperMagnetofastHybridInflowBoundary, DaughtonOpenBoundary)):
             continue
         normal = _BOUNDARY_NORMAL_INDEX[location[0]]
         for name, pop in bc.populations.items():
@@ -266,6 +266,7 @@ def check_ghost_layer_crossing(boundaries, time_step, dl, interp_order):
                 time_step,
                 dl[normal],
                 interp_order,
+                boundary_kind=bc.type,
             )
 
 
@@ -428,6 +429,133 @@ class SuperMagnetofastHybridInflowBoundary(Boundary):
             _add_inflow_vector(dp, pop_path, "vth", pop["vth"])
 
 
+@dataclass
+class DaughtonOpenBoundary(Boundary):
+    """Hybrid open face with the Daughton, Scudder & Karimabadi 2006 injection.
+
+    Particles leave freely through the face. New particles come in from a drifting Maxwellian
+    fitted to the plasma just inside the face, relaxed in time (tau_R) and pulled toward the
+    given outside state (tau_T). B and E: zero gradient, as an "open" face.
+
+    'populations' gives the outside state of each population that comes in, for example
+    {"protons": {"density": 1.0, "velocity": [0.5, 0, 0], "vth": [1, 1, 1]}}. All three keys
+    are required. The velocity may point out of the box (a plasma that leaves). Every vth
+    component must be positive. Populations not listed only leave.
+
+    tau_R and tau_T are in units of dx / vth (dx along the normal, vth the population's vth
+    along the normal). tau_T = None: no pull (the face then drifts slowly, see the sandbox
+    runs). frozen = True injects the given state with no fit: the exact reference.
+    """
+
+    type = "daughton-open"
+    models = frozenset({"HybridModel"})
+    populations: object
+    location: InitVar[str]
+    ndim: InitVar[int]
+    tau_R: object = 3.0
+    tau_T: object = 5.0
+    frozen: object = False
+
+    def __post_init__(self, location, ndim):
+        if not isinstance(self.populations, dict) or not self.populations:
+            raise ValueError(
+                f"'populations' at daughton-open boundary '{location}' must be a non-empty "
+                f"dict {{population name: {{density, velocity, vth}}}}, got {self.populations!r}"
+            )
+        self.populations = {
+            name: _normalize_daughton_population(location, name, pop, ndim)
+            for name, pop in self.populations.items()
+        }
+        self.tau_R = _normalize_inflow_scalar(location, "tau_R", self.tau_R, ndim)
+        if self.tau_R < 0:
+            raise ValueError(
+                f"'tau_R' at daughton-open boundary '{location}' must not be negative, "
+                f"got {self.tau_R!r}"
+            )
+        if self.tau_T is not None and not (
+            isinstance(self.tau_T, numbers.Real) and math.isinf(self.tau_T)
+        ):
+            self.tau_T = _normalize_inflow_scalar(
+                location, "tau_T", self.tau_T, ndim, positive=True
+            )
+        else:
+            import warnings
+
+            warnings.warn(
+                f"daughton-open boundary '{location}': no pull toward the outside state "
+                f"(tau_T = {self.tau_T!r}). Without it the face drifts for ever (sandbox "
+                f"runs 4 and 5).",
+                UserWarning,
+                stacklevel=3,
+            )
+            self.tau_T = None
+        if not isinstance(self.frozen, bool):
+            raise TypeError(
+                f"'frozen' at daughton-open boundary '{location}' must be a bool, "
+                f"got {self.frozen!r}"
+            )
+
+    def populate_dict(self, dp, bc_path, ndim):
+        super().populate_dict(dp, bc_path, ndim)
+        for name, pop in self.populations.items():
+            pop_path = f"{bc_path}/populations/{name}"
+            dp.add_double(f"{pop_path}/density", pop["density"])
+            _add_inflow_vector(dp, pop_path, "velocity", pop["velocity"])
+            _add_inflow_vector(dp, pop_path, "vth", pop["vth"])
+        dp.add_double(f"{bc_path}/tau_R", self.tau_R)
+        if self.tau_T is not None:  # no key: no pull
+            dp.add_double(f"{bc_path}/tau_T", self.tau_T)
+        dp.add_bool(f"{bc_path}/frozen", self.frozen)
+
+
+def _normalize_daughton_population(location, name, pop, ndim):
+    """The outside state of one population at a daughton-open face: {density, velocity, vth},
+    all required. A scalar velocity is the inward normal speed (as for an inflow face); a
+    vector may point anywhere. Every vth component must be positive (the flux and the unit of
+    tau_R, tau_T need a thermal spread)."""
+    where = f"daughton-open boundary '{location}'"
+    if not isinstance(name, str):
+        raise TypeError(f"population names at {where} must be strings, got {name!r}")
+    if not isinstance(pop, dict):
+        raise TypeError(f"population '{name}' at {where} must be a dict, got {pop!r}")
+    allowed = ("density", "velocity", "vth")
+    unexpected = [key for key in pop if key not in allowed]
+    if unexpected:
+        raise ValueError(
+            f"population '{name}' at {where} does not take {unexpected}; "
+            f"expected keys: {list(allowed)}"
+        )
+    for key in allowed:
+        if key not in pop:
+            raise KeyError(f"population '{name}' at {where} requires '{key}'")
+
+    velocity = pop["velocity"]
+    if isinstance(velocity, numbers.Real):
+        normal_idx = _BOUNDARY_NORMAL_INDEX[location[0]]
+        sign = 1.0 if location[1:] == "lower" else -1.0
+        v = [0.0, 0.0, 0.0]
+        v[normal_idx] = sign * _normalize_inflow_scalar(
+            location, f"{name}/velocity", velocity, ndim
+        )
+        velocity = tuple(v)
+    else:
+        velocity = _normalize_inflow_vector(location, f"{name}/velocity", velocity, ndim)
+
+    vth = _normalize_thermal_velocity(location, pop["vth"], ndim)
+    if not all(c > 0 for c in vth):
+        raise ValueError(
+            f"population '{name}' at {where}: every 'vth' component must be positive, "
+            f"got {pop['vth']!r}"
+        )
+    return {
+        "density": _normalize_inflow_scalar(
+            location, f"{name}/density", pop["density"], ndim, positive=True
+        ),
+        "velocity": velocity,
+        "vth": vth,
+    }
+
+
 # ------------------------------------------------------------------------------
 
 # this dict fills itself automatically once a Boundary's subclass
@@ -583,12 +711,12 @@ def check_wind_populations_exist(sim, model_populations):
     (safety net for dicts written by hand). Raises ValueError naming the face, the name and the
     model's populations."""
     for location, bc in sim.domain_boundaries.items():
-        if not isinstance(bc, SuperMagnetofastHybridInflowBoundary):
+        if not isinstance(bc, (SuperMagnetofastHybridInflowBoundary, DaughtonOpenBoundary)):
             continue
         for name in bc.populations:
             if name not in model_populations:
                 raise ValueError(
-                    f"{location} super-magnetofast-hybrid-inflow lists population '{name}', "
+                    f"{location} {bc.type} lists population '{name}', "
                     f"which the model does not have "
                     f"(model populations: {', '.join(model_populations)})."
                 )
