@@ -248,6 +248,9 @@ struct ParticleBoundaryData
     ParticleArrayT& levelGhostParticles; //!< on the root level: the stock beyond the faces
     FieldT& density;                     //!< particle density of the population
     VecFieldT& flux;                     //!< flux of the population
+    //! on the root level, for a population with a Daughton face: its 10 sum fields, completed by
+    //! the border sums (daughton_face_sums.hpp). Null otherwise.
+    std::array<FieldT*, 10> sums{};
 };
 
 
@@ -289,6 +292,13 @@ public:
      * (inflow) or there is no stock.
      */
     virtual bool handsStraysOver() const { return false; }
+
+    /**
+     * @brief True if the condition reads the 10 sums of the Daughton fit from the sum fields
+     * (ParticleBoundaryData::sums): the messenger then deposits and border-sums them for its
+     * population at Init and Moments.
+     */
+    virtual bool usesFaceSums() const { return false; }
 
     /**
      * @brief Do the work of this moment of the step, in one box of ghost cells beyond a face.
