@@ -540,6 +540,118 @@ class TestSuperMagnetofastHybridInflowSimulationChecks(unittest.TestCase):
             self._simulation(velocity=5.0, vth=1.0)
 
 
+class TestDaughtonOpenInputs(unittest.TestCase):
+    """What a user may give a daughton-open face (decisions of 2026-11-30)."""
+
+    def _resolve(self, location="xlower", **bc_overrides):
+        bc = {
+            "type": "daughton-open",
+            "populations": {
+                "protons": {"density": 1.0, "velocity": [0.5, 0.0, 0.0], "vth": [1.0, 1.0, 1.0]}
+            },
+        }
+        bc.update(bc_overrides)
+        opposite = location[0] + ("upper" if location.endswith("lower") else "lower")
+        return boundary.resolve_boundaries(
+            2,
+            domain_boundaries={location: bc, opposite: {"type": "open"}},
+            model_options=["HybridModel"],
+        )[1][location]
+
+    def _population(self, **overrides):
+        pop = {"density": 1.0, "velocity": [0.5, 0.0, 0.0], "vth": [1.0, 1.0, 1.0]}
+        pop.update(overrides)
+        return {"protons": pop}
+
+    def test_defaults(self):
+        bc = self._resolve()
+        self.assertIsInstance(bc, boundary.DaughtonOpenBoundary)
+        self.assertEqual(3.0, bc.tau_R)
+        self.assertEqual(5.0, bc.tau_T)
+        self.assertFalse(bc.frozen)
+        self.assertEqual((0.5, 0.0, 0.0), bc.populations["protons"]["velocity"])
+
+    def test_hybrid_only(self):
+        with self.assertRaises(ValueError):
+            boundary.resolve_boundaries(
+                2,
+                domain_boundaries={
+                    "xlower": {"type": "daughton-open", "populations": self._population()},
+                    "xupper": {"type": "open"},
+                },
+                model_options=["MHDModel"],
+            )
+
+    def test_scalar_velocity_is_the_inward_normal_speed(self):
+        for location, sign in (("xlower", 1.0), ("xupper", -1.0), ("ylower", 1.0)):
+            with self.subTest(location=location):
+                bc = self._resolve(location, populations=self._population(velocity=0.4))
+                self.assertEqual(sign * 0.4, bc.populations["protons"]["velocity"]["xyz".index(location[0])])
+
+    def test_the_velocity_may_point_out(self):
+        bc = self._resolve(populations=self._population(velocity=[-0.3, 0.0, 0.0]))
+        self.assertEqual(-0.3, bc.populations["protons"]["velocity"][0])
+
+    def test_every_key_of_a_population_is_required(self):
+        for key in ("density", "velocity", "vth"):
+            pop = {"density": 1.0, "velocity": [0.5, 0.0, 0.0], "vth": [1.0, 1.0, 1.0]}
+            del pop[key]
+            with self.subTest(key=key), self.assertRaises(KeyError):
+                self._resolve(populations={"protons": pop})
+
+    def test_refuses_a_cold_component(self):
+        with self.assertRaises(ValueError):
+            self._resolve(populations=self._population(vth=[1.0, 0.0, 1.0]))
+
+    def test_refuses_an_unknown_key(self):
+        with self.assertRaises(ValueError):
+            self._resolve(populations=self._population(temperature=1.0))
+        with self.assertRaises(ValueError):
+            self._resolve(tau=3.0)
+
+    def test_refuses_bad_taus_and_frozen(self):
+        for bad in ({"tau_R": -1.0}, {"tau_T": 0.0}, {"tau_T": float("nan")}, {"frozen": 1}):
+            with self.subTest(bad=bad), self.assertRaises((ValueError, TypeError)):
+                self._resolve(**bad)
+
+    def test_no_pull_warns_and_is_kept_as_none(self):
+        for no_pull in (None, float("inf")):
+            with self.subTest(tau_T=no_pull):
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    bc = self._resolve(tau_T=no_pull)
+                self.assertIsNone(bc.tau_T)
+                self.assertTrue(any("no pull" in str(w.message) for w in caught))
+
+    def test_populate_dict_writes_what_cpp_reads(self):
+        class Recorder:
+            def __init__(self):
+                self.values = {}
+
+            def add_enum_int(self, path, enum, member):
+                self.values[path] = member
+
+            def add_double(self, path, val):
+                self.values[path] = val
+
+            def add_bool(self, path, val):
+                self.values[path] = val
+
+        for tau_T, has_key in ((5.0, True), (None, False)):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                bc = self._resolve(tau_T=tau_T, frozen=True)
+            dp = Recorder()
+            bc.populate_dict(dp, "bc", 2)
+            self.assertEqual("daughton_open", dp.values["bc/type"])
+            self.assertEqual(1.0, dp.values["bc/populations/protons/density"])
+            self.assertEqual(0.5, dp.values["bc/populations/protons/velocity/x"])
+            self.assertEqual(1.0, dp.values["bc/populations/protons/vth/z"])
+            self.assertEqual(3.0, dp.values["bc/tau_R"])
+            self.assertEqual(has_key, "bc/tau_T" in dp.values)  # no key: no pull
+            self.assertIs(True, dp.values["bc/frozen"])
+
+
 class TestBoundaryTypeEnum(unittest.TestCase):
     def test_every_type_maps_to_a_cpp_enum_member(self):
         from pyphare.cpp import cpp_etc_lib

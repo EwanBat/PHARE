@@ -18,7 +18,8 @@ enum class BoundaryType {
     Reflective,
     SuperMagnetofastInflow,
     Open,
-    SuperMagnetofastHybridInflow
+    SuperMagnetofastHybridInflow,
+    DaughtonOpen
 };
 
 /**

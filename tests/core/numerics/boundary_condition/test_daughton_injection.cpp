@@ -373,6 +373,38 @@ TEST(DaughtonVelocity, anIsotropicMaxwellianGivesIndependentTangents)
 }
 
 
+TEST(DaughtonVelocity, theGhostLayerDrawHasTheFullPressureTensor)
+{
+    auto const m = safe(tiltedMaxwellian());
+    std::mt19937_64 gen{7};
+    std::normal_distribution<double> gauss{0., 1.};
+    int const N = 200000;
+    for (std::size_t normal = 0; normal < 3; ++normal)
+    {
+        std::array<double, 3> mean{};
+        std::array<double, 6> second{};
+        for (int i = 0; i < N; ++i)
+        {
+            double const zn = gauss(gen), z1 = gauss(gen), z2 = gauss(gen);
+            auto const v    = maxwellianVelocity(m, normal, zn, z1, z2);
+            for (std::size_t a = 0; a < 3; ++a)
+            {
+                mean[a] += v[a] / N;
+                for (std::size_t b = a; b < 3; ++b)
+                    second[pairIndex(a, b)] += v[a] * v[b] / N;
+            }
+        }
+        for (std::size_t a = 0; a < 3; ++a)
+        {
+            EXPECT_NEAR(m.U[a], mean[a], 0.01) << "normal " << normal;
+            for (std::size_t b = a; b < 3; ++b)
+                EXPECT_NEAR(cov(m, a, b), second[pairIndex(a, b)] - mean[a] * mean[b], 0.01)
+                    << "normal " << normal << " (" << a << ", " << b << ")";
+        }
+    }
+}
+
+
 // ---------------------------------------------------------------- Eq. 8
 
 TEST(DaughtonCount, expectedCountOfTheThermalFluxAtRest)

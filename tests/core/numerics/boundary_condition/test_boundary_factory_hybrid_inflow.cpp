@@ -13,6 +13,7 @@
 #include "core/boundary/boundary_factory.hpp"
 #include "core/data/particles/particle_array.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_inflow.hpp"
+#include "core/numerics/boundary_condition/particle_boundary_condition_daughton.hpp"
 #include "initializer/data_provider.hpp"
 
 #include "hybrid_bc_test_fixtures.hpp"
@@ -20,6 +21,8 @@
 #include "gtest/gtest.h"
 
 #include <array>
+#include <tuple>
+#include <cmath>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -250,6 +253,95 @@ TEST(SuperMagnetofastHybridInflowFactory, refusesAMissingKey)
             addPopulation(dict, "protons", 1.0, protonV, protonVth);
         EXPECT_THROW(create(dict), std::runtime_error) << "missing " << key;
     }
+}
+
+
+// ---------------------------------------------------------------- daughton-open
+//
+//     fields      rho -> None, B -> DivergenceFreeTransverseNeumann, E -> Neumann (as "open")
+//     particles   a population listed in "populations" -> Daughton, with its outside state
+//                 a population not listed               -> Open
+//     options     tau_R (default 3), tau_T (no key: no pull), frozen (default false)
+
+namespace
+{
+using Daughton_t = ParticleBoundaryConditionDaughton<ParticleArrayT, Field1D, GridLayout1D>;
+
+PHAREDict daughtonDict()
+{
+    PHAREDict dict;
+    dict["type"] = static_cast<int>(BoundaryType::DaughtonOpen);
+    addPopulation(dict, "protons", protonN, protonV, protonVth);
+    addPopulation(dict, "alpha", alphaN, alphaV, alphaVth);
+    dict["tau_R"]  = 2.5;
+    dict["tau_T"]  = 7.0;
+    dict["frozen"] = true;
+    return dict;
+}
+} // namespace
+
+
+TEST(DaughtonOpenFactory, registersTheFieldConditionsOfAnOpenFace)
+{
+    auto boundary = create(daughtonDict());
+    ASSERT_NE(boundary, nullptr);
+    EXPECT_EQ(BoundaryType::DaughtonOpen, boundary->getType());
+    EXPECT_EQ(FBC::None, boundary->getFieldCondition(Scalar::rho)->getType());
+    EXPECT_EQ(FBC::DivergenceFreeTransverseNeumann,
+              boundary->getFieldCondition(Vector::B)->getType());
+    EXPECT_EQ(FBC::Neumann, boundary->getFieldCondition(Vector::E)->getType());
+}
+
+
+TEST(DaughtonOpenFactory, listedPopulationsGetDaughtonWithTheirOutsideStateAndTheOptions)
+{
+    auto boundary = create(daughtonDict());
+    for (auto const& [name, n, v, vth] :
+         {std::tuple{"protons", protonN, protonV, protonVth},
+          std::tuple{"alpha", alphaN, alphaV, alphaVth}})
+    {
+        auto bc = boundary->getParticleCondition(name);
+        ASSERT_NE(bc, nullptr) << name;
+        EXPECT_EQ(PBC::Daughton, bc->getType()) << name;
+        auto d = std::dynamic_pointer_cast<Daughton_t>(bc);
+        ASSERT_NE(d, nullptr) << name;
+        EXPECT_DOUBLE_EQ(n, d->density()) << name;
+        EXPECT_EQ(v, d->velocity()) << name;
+        EXPECT_EQ(vth, d->thermalVelocity()) << name;
+        EXPECT_DOUBLE_EQ(2.5, d->options().tauR);
+        EXPECT_DOUBLE_EQ(7.0, d->options().tauT);
+        EXPECT_TRUE(d->options().frozen);
+    }
+    EXPECT_EQ(PBC::Open, boundary->getParticleCondition("beam")->getType());
+}
+
+
+TEST(DaughtonOpenFactory, withoutTauTThereIsNoPullAndTheDefaultsApply)
+{
+    PHAREDict dict;
+    dict["type"] = static_cast<int>(BoundaryType::DaughtonOpen);
+    addPopulation(dict, "protons", protonN, protonV, protonVth);
+    auto d = std::dynamic_pointer_cast<Daughton_t>(create(dict)->getParticleCondition("protons"));
+    ASSERT_NE(d, nullptr);
+    EXPECT_DOUBLE_EQ(3.0, d->options().tauR);
+    EXPECT_TRUE(std::isinf(d->options().tauT));
+    EXPECT_FALSE(d->options().frozen);
+}
+
+
+TEST(DaughtonOpenFactory, refusesAPopulationTheModelDoesNotHave)
+{
+    auto dict = daughtonDict();
+    addPopulation(dict, "protns", 1.0, protonV, protonVth); // a typo
+    EXPECT_THROW(create(dict), std::runtime_error);
+}
+
+
+TEST(DaughtonOpenFactory, refusesAFaceWithoutPopulations)
+{
+    PHAREDict dict;
+    dict["type"] = static_cast<int>(BoundaryType::DaughtonOpen);
+    EXPECT_THROW(create(dict), std::runtime_error);
 }
 
 
