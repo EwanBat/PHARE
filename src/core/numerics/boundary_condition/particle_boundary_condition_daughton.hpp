@@ -3,6 +3,7 @@
 
 #include "core/boundary/boundary_defs.hpp"
 #include "core/data/ions/particle_initializers/maxwellian_particle_initializer.hpp"
+#include "core/numerics/boundary_condition/daughton_face_sums.hpp"
 #include "core/numerics/boundary_condition/daughton_injection.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
 #include "core/numerics/interpolator/interpolator.hpp"
@@ -158,6 +159,9 @@ public:
     //! only the patch that owns a face cell draws for it: its strays have no twin
     bool handsStraysOver() const override { return true; }
 
+    //! the fit reads the border-summed 10 sums of the face nodes (frozen: no fit)
+    bool usesFaceSums() const override { return !options_.frozen; }
+
     bool actsAt(ParticleBoundaryStage const stage) const override
     {
         switch (stage)
@@ -187,7 +191,7 @@ public:
                 // the particles crossing a patch end along the face were still in transit
                 // (patchGhostParticles): the end nodes read ~10 % low (step 4, 2026-11-30)
                 if (!options_.frozen and dt > 0.)
-                    fit_(data.domainParticles, face, gridLayout, time, dt);
+                    fit_(data, face, ghostBox, gridLayout, time, dt);
                 inject_(data.levelGhostParticles, face, ghostBox, gridLayout, time, dt);
                 break;
             case ParticleBoundaryStage::PredictedMoments:
@@ -432,8 +436,13 @@ private:
      * face, with the order-1 hat, filter them (box9), relax them (Eq. 5) and pull them toward
      * the target, node by node.
      */
-    void fit_(ParticleArrayT const& domain, Face const& face, GridLayoutT const& layout,
-              double const time, double const dt)
+    /**
+     * @brief The filtered 10 sums of each face node of the patch, from this patch's domain
+     * particles only (no sum fields given: unit tests, or a run without them). A node at an end of
+     * the patch along the face sees half its hat: doubled. box9 clamps at the patch ends.
+     */
+    std::vector<daughton::Sums> measureFromParticles_(ParticleArrayT const& domain,
+                                                      Face const& face) const
     {
         auto const nodes = face.faceNodes();
         std::size_t const nbrNodes = nodes.size();
@@ -526,6 +535,113 @@ private:
                     = daughton::faceSmooth(before[flat(lo)], before[flat(node)], before[flat(hi)]);
             });
         }
+
+        return measured;
+    }
+
+
+    /**
+     * @brief The filtered 10 sums of each face node of the patch, read from the sum fields: after
+     * PHARE's border sums they hold every particle near the face, those of the neighbour patches
+     * and those in transit included (D8). Only at a physical end of the face (no neighbour, not
+     * periodic: the ghost box does not reach beyond the patch there) is a node half covered:
+     * doubled there, and box9 uses the node itself for the missing one.
+     */
+    std::vector<daughton::Sums>
+    measureFromFields_(std::array<FieldT*, daughton::nbrSums> const& sums, Face const& face,
+                       Box<int, dimension> const& ghostBox, GridLayoutT const& layout) const
+    {
+        auto const nodes = face.faceNodes();
+        bool const useNode2 = face.box.shape()[face.normal] >= 3;
+
+        // along each tangent: is there a neighbour (or a periodic image) below, above?
+        std::array<bool, dimension> below{}, above{};
+        auto ext = nodes; // the face nodes, plus one beyond where a neighbour is
+        for (std::size_t d = 0; d < dimension; ++d)
+        {
+            if (d == face.normal)
+                continue;
+            below[d] = ghostBox.lower[d] < face.box.lower[d];
+            above[d] = ghostBox.upper[d] > face.box.upper[d];
+            ext.lower[d] -= below[d] ? 1 : 0;
+            ext.upper[d] += above[d] ? 1 : 0;
+        }
+        auto const flatIn = [](Box<int, dimension> const& box, Point const& node) {
+            std::size_t index = 0;
+            for (std::size_t d = 0; d < dimension; ++d)
+                index = index * (box.upper[d] - box.lower[d] + 1) + (node[d] - box.lower[d]);
+            return index;
+        };
+        auto const toPoint = [](auto const& point) {
+            Point node;
+            for (std::size_t d = 0; d < dimension; ++d)
+                node[d] = point[d];
+            return node;
+        };
+
+        // box9, part along the normal, on the extended nodes
+        std::vector<daughton::Sums> values(ext.size());
+        for_each_point(ext, [&](auto const& point) {
+            auto const node = toPoint(point);
+            auto n1 = node, n2 = node;
+            n1[face.normal] = face.node + face.inward;
+            n2[face.normal] = face.node + 2 * face.inward;
+            auto const s1   = daughton::readSums(sums, layout, n1);
+            double coverage = 1.;
+            for (std::size_t d = 0; d < dimension; ++d)
+                if (d != face.normal
+                    and ((node[d] == nodes.lower[d] and !below[d])
+                         or (node[d] == nodes.upper[d] and !above[d])))
+                    coverage *= 2.;
+            values[flatIn(ext, node)]
+                = coverage
+                  * daughton::normalBlend(s1, useNode2 ? daughton::readSums(sums, layout, n2) : s1);
+        });
+
+        // box9, part along the face, one tangent after the other; clamped at the ext ends
+        for (std::size_t d = 0; d < dimension; ++d)
+        {
+            if (d == face.normal)
+                continue;
+            auto const before = values;
+            for_each_point(ext, [&](auto const& point) {
+                auto const node = toPoint(point);
+                Point lo = node, hi = node;
+                if (node[d] > ext.lower[d])
+                    lo[d] -= 1;
+                if (node[d] < ext.upper[d])
+                    hi[d] += 1;
+                values[flatIn(ext, node)] = daughton::faceSmooth(
+                    before[flatIn(ext, lo)], before[flatIn(ext, node)], before[flatIn(ext, hi)]);
+            });
+        }
+
+        std::vector<daughton::Sums> measured(nodes.size());
+        for_each_point(nodes, [&](auto const& point) {
+            auto const node              = toPoint(point);
+            measured[flatIn(nodes, node)] = values[flatIn(ext, node)];
+        });
+        return measured;
+    }
+
+
+    /**
+     * @brief StepStart: the filtered 10 sums of each face node (measureFromFields_ when the sum
+     * fields are given, measureFromParticles_ otherwise), relaxed (Eq. 5) and pulled toward the
+     * target, node by node.
+     */
+    void fit_(data_type const& data, Face const& face, Box<int, dimension> const& ghostBox,
+              GridLayoutT const& layout, double const time, double const dt)
+    {
+        auto const nodes = face.faceNodes();
+        auto const flat  = [&](Point const& node) {
+            std::size_t index = 0;
+            for (std::size_t d = 0; d < dimension; ++d)
+                index = index * (nodes.upper[d] - nodes.lower[d] + 1) + (node[d] - nodes.lower[d]);
+            return index;
+        };
+        auto const measured = data.sums[0] ? measureFromFields_(data.sums, face, ghostBox, layout)
+                                           : measureFromParticles_(data.domainParticles, face);
 
         // Eq. 5 and the pull. A node shared by two patches of this rank is fitted once per
         // step, by the first patch that reaches it

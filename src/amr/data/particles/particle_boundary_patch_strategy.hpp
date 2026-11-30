@@ -9,11 +9,17 @@
 #include "SAMRAI/hier/IntVector.h"
 #include "SAMRAI/hier/Patch.h"
 
-#include "core/def.hpp"
-#include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
+#include "amr/utilities/box/amr_box.hpp"
 
+#include "core/def.hpp"
+#include "core/numerics/boundary_condition/daughton_face_sums.hpp"
+#include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
+#include "core/utilities/box/box.hpp"
+
+#include <array>
 #include <cassert>
 #include <cstddef>
+#include <vector>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -79,6 +85,14 @@ public:
         fluxId_      = fluxId;
     }
 
+    /**
+     * @brief Register the patch data ids of the population's 10 sum fields (Daughton fit, D8).
+     * Only for a population with a condition that usesFaceSums(); the others keep none.
+     */
+    void registerSumIDs(std::array<int, core::daughton::nbrSums> const& ids) { sumIds_ = ids; }
+
+    NO_DISCARD bool hasSums() const { return sumIds_[0] >= 0; }
+
     NO_DISCARD std::string const& populationName() const { return populationName_; }
 
     /**
@@ -98,6 +112,13 @@ public:
     {
         assertIDsSet_();
 
+        // the 10 sums near the faces whose condition reads them: deposited once per patch,
+        // before the conditions act; the messenger border-sums them after this stage
+        if (hasSums()
+            and (stage == core::ParticleBoundaryStage::Init
+                 or stage == core::ParticleBoundaryStage::Moments))
+            depositSums_(patch);
+
         forEachPhysicalBoundaryBox<dimension>(
             patch, ghostWidth_, boundaryManager_, [&](boundary_box_type const& boundaryBox) {
                 auto const condition = getCondition_(boundaryBox);
@@ -110,6 +131,8 @@ public:
                 data_type data{particles.domainParticles, particles.patchGhostParticles,
                                particles.levelGhostParticles,
                                *field_data_type::getField(patch, densityId_), flux};
+                if (hasSums())
+                    data.sums = sumFields_(patch);
 
                 condition->apply(stage, data, boundaryBox.location, boundaryBox.box,
                                  field_data_type::getLayout(patch, densityId_), time, dt);
@@ -117,6 +140,58 @@ public:
     }
 
 private:
+    //! the 10 sum fields of the population on @p patch
+    std::array<typename boundary_condition_type::field_type*, core::daughton::nbrSums>
+    sumFields_(SAMRAI::hier::Patch const& patch) const
+    {
+        std::array<typename boundary_condition_type::field_type*, core::daughton::nbrSums> fields;
+        for (std::size_t k = 0; k < core::daughton::nbrSums; ++k)
+            fields[k] = &*field_data_type::getField(patch, sumIds_[k]); // Grid -> its Field
+        return fields;
+    }
+
+    /**
+     * @brief Zero the 10 sum fields of @p patch and deposit, with the order-1 hat, the particles
+     * that the fit of a face reads (nodes 1 and 2 inside it): those in the 3 cells next to each
+     * face whose condition usesFaceSums(), along the whole face and the ghost overhang. That is
+     * the domain particles, the ones in transit to a neighbour (patchGhostParticles: this patch
+     * deposits them, the border sums carry it over) and the strays (in levelGhostParticles, in a
+     * neighbour's cells, this patch holds the only copy). Nothing if no face here reads them.
+     */
+    void depositSums_(SAMRAI::hier::Patch const& patch) const
+    {
+        auto const domainBox = phare_box_from<dimension>(patch.getBox());
+        std::vector<core::Box<int, dimension>> bands, strays;
+        forEachPhysicalBoundaryBox<dimension>(
+            patch, ghostWidth_, boundaryManager_, [&](boundary_box_type const& boundaryBox) {
+                if (!getCondition_(boundaryBox)->usesFaceSums())
+                    return;
+                auto const normal = static_cast<std::size_t>(core::getDirection(boundaryBox.location));
+                bool const lower  = core::getSide(boundaryBox.location) == core::Side::Lower;
+                auto band         = grow(domainBox, ghostWidth_[0]);
+                band.lower[normal] = lower ? domainBox.lower[normal] : domainBox.upper[normal] - 2;
+                band.upper[normal] = lower ? domainBox.lower[normal] + 2 : domainBox.upper[normal];
+                bands.push_back(band);
+                auto const s = core::strayBoxes(boundaryBox.box, domainBox);
+                strays.insert(strays.end(), s.begin(), s.end());
+            });
+        if (bands.empty())
+            return;
+
+        auto const fields = sumFields_(patch);
+        for (auto* field : fields)
+            field->zero();
+        auto const& layout = field_data_type::getLayout(patch, sumIds_[0]);
+        auto& particles    = getParticlesData_(patch);
+        auto const inBands = [&](auto const& cell) { return core::isIn(core::Point{cell}, bands); };
+        core::daughton::depositSums(particles.domainParticles, fields, layout, inBands);
+        core::daughton::depositSums(particles.patchGhostParticles, fields, layout, inBands);
+        if (!strays.empty())
+            core::daughton::depositSums(
+                particles.levelGhostParticles, fields, layout,
+                [&](auto const& cell) { return core::isIn(core::Point{cell}, strays); });
+    }
+
     void assertIDsSet_() const
     {
         assert(particlesId_ >= 0 && densityId_ >= 0 && fluxId_ >= 0
@@ -156,6 +231,12 @@ private:
     int particlesId_ = -1; //!< patch data id of the population's particles
     int densityId_   = -1; //!< patch data id of the population's particle density
     int fluxId_      = -1; //!< patch data id of the population's flux
+    //! patch data ids of the population's 10 sum fields (-1: none)
+    std::array<int, core::daughton::nbrSums> sumIds_ = [] {
+        std::array<int, core::daughton::nbrSums> ids;
+        ids.fill(-1);
+        return ids;
+    }();
 };
 
 } // namespace PHARE::amr

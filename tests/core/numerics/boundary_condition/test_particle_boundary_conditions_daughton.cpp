@@ -15,6 +15,8 @@
 #include <cstddef>
 #include <limits>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 using namespace PHARE::core;
 
@@ -373,6 +375,99 @@ TEST_F(DaughtonFace2D, refusesAStateWithoutMeaning)
     EXPECT_THROW(build(density, velocity, vth, {.tauT = 0.}, ppc), std::runtime_error);
     EXPECT_THROW(build(density, velocity, vth, {}, 0), std::runtime_error);
     EXPECT_NO_THROW(build(density, velocity, vth, {.tauT = inf}, ppc)); // no pull
+}
+
+
+// ---------------------------------------------------------------- the sum fields (D8)
+
+struct SumFields
+{
+    SumFields(GridLayout2D const& layout)
+    {
+        for (std::size_t k = 0; k < daughton::nbrSums; ++k)
+        {
+            grids.emplace_back("sum" + std::to_string(k), HybridQuantity::Scalar::rho,
+                               layout.allocSize(HybridQuantity::Scalar::rho), 0.);
+        }
+        for (std::size_t k = 0; k < daughton::nbrSums; ++k)
+            ptrs[k] = &grids[k];
+    }
+    std::vector<Grid2D> grids;
+    std::array<Field2D*, daughton::nbrSums> ptrs{};
+};
+
+TEST_F(DaughtonFace2D, depositSumsPutsEachParticleOnItsFourNodesWithTheOrder1Hat)
+{
+    SumFields f{layout};
+    ParticleArrayT particles{particleBox};
+    particles.push_back(Particle<2>{0.5, {2, 3}, {0.25, 0.5}, {2., -1., 3.}});
+    daughton::depositSums(particles, f.ptrs, layout, [](auto const&) { return true; });
+
+    // node (2, 3): (1 - 0.25)(1 - 0.5) = 0.375 of the weight; node (3, 4): 0.25 * 0.5
+    auto const s = daughton::readSums(f.ptrs, layout, {2, 3});
+    EXPECT_DOUBLE_EQ(0.375 * 0.5, s.s0);
+    EXPECT_DOUBLE_EQ(0.375 * 0.5 * 2., s.s1[0]);
+    EXPECT_DOUBLE_EQ(0.375 * 0.5 * -1. * 3., s.s2[daughton::pairIndex(1, 2)]);
+    EXPECT_DOUBLE_EQ(0.125 * 0.5, daughton::readSums(f.ptrs, layout, {3, 4}).s0);
+
+    double total = 0.;
+    for (std::size_t i = 0; i < f.grids[0].size(); ++i)
+        total += f.grids[0].data()[i];
+    EXPECT_DOUBLE_EQ(0.5, total); // the hat weights add up to 1
+}
+
+TEST_F(DaughtonFace2D, theFitFromTheSumFieldsIsTheFitFromTheParticlesOnAPhysicalFace)
+{
+    // no neighbour along the face (the ghost box stops at the patch): the end nodes are half
+    // covered in both paths (doubled), and box9 clamps there: the same numbers
+    Box<int, 2> const noOverhang{{-1, 0}, {-1, static_cast<int>(nCellsY2D) - 1}};
+    DaughtonOptions const options{.tauR = 0., .tauT = inf};
+    auto fromParticles = make(options);
+    auto fromFields    = make(options);
+
+    Arrays a1{particleBox}, a2{particleBox};
+    Moments m{layout};
+    loadMaxwellianInBox(a1.domain, layout.AMRBox(), density, velocity, vth, 200, 5,
+                        fnv1a64("protons"), 0);
+    a2.domain = a1.domain;
+    SumFields f{layout};
+    daughton::depositSums(a2.domain, f.ptrs, layout, [](auto const&) { return true; });
+
+    data_type d1{a1.domain, a1.patchGhost, a1.stock, *(&m.rho), m.F};
+    data_type d2{a2.domain, a2.patchGhost, a2.stock, *(&m.rho), m.F, f.ptrs};
+    fromParticles.apply(ParticleBoundaryStage::StepStart, d1, BoundaryLocation::XLower, noOverhang,
+                        layout, 1., dt);
+    fromFields.apply(ParticleBoundaryStage::StepStart, d2, BoundaryLocation::XLower, noOverhang,
+                     layout, 1., dt);
+    for (int j = 0; j <= static_cast<int>(nCellsY2D); ++j)
+    {
+        auto const p = fromParticles.nodeState({0, j}), q = fromFields.nodeState({0, j});
+        EXPECT_NEAR(p.s0, q.s0, 1e-12) << "node " << j;
+        EXPECT_NEAR(p.s1[0], q.s1[0], 1e-12) << "node " << j;
+        EXPECT_NEAR(p.s2[daughton::pairIndex(1, 1)], q.s2[daughton::pairIndex(1, 1)], 1e-12)
+            << "node " << j;
+    }
+}
+
+TEST_F(DaughtonFace2D, withANeighbourTheFieldsAreTrustedAtTheEndNodes)
+{
+    // ghost box reaching beyond the patch along the face: a neighbour (or a periodic image) is
+    // there, and the border sums completed the end node. Here only this patch deposited: the end
+    // node holds half the plasma, and the fit takes it as it is (no doubling)
+    DaughtonOptions const options{.tauR = 0., .tauT = inf};
+    auto d = make(options);
+    Arrays a{particleBox};
+    Moments m{layout};
+    loadMaxwellianInBox(a.domain, layout.AMRBox(), density, velocity, vth, 400, 7,
+                        fnv1a64("protons"), 0);
+    SumFields f{layout};
+    daughton::depositSums(a.domain, f.ptrs, layout, [](auto const&) { return true; });
+    data_type data{a.domain, a.patchGhost, a.stock, *(&m.rho), m.F, f.ptrs};
+    d.apply(ParticleBoundaryStage::StepStart, data, BoundaryLocation::XLower, lowerGhostBox, layout,
+            1., dt);
+    EXPECT_NEAR(density, d.nodeState({0, 4}).s0, 0.05 * density);  // inside: complete
+    // end node: node -1 got nothing, node 0 half, node 1 all: box9 = 1/4 0 + 1/2 1/2 + 1/4 1
+    EXPECT_NEAR(0.5 * density, d.nodeState({0, 0}).s0, 0.05 * density);
 }
 
 

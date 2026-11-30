@@ -8,6 +8,7 @@
 #include "core/models/quantities/hybrid_quantities.hpp"
 #include "core/numerics/interpolator/interpolator.hpp"
 #include "core/numerics/moments/moments.hpp"
+#include "core/numerics/boundary_condition/daughton_face_sums.hpp"
 
 #include "refiner_pool.hpp"
 #include "synchronizer_pool.hpp"
@@ -40,6 +41,8 @@
 
 #include <map>
 #include <memory>
+#include <algorithm>
+#include <array>
 #include <string>
 #include <vector>
 #include <utility>
@@ -147,6 +150,8 @@ namespace amr
             resourcesManager_->allocate(sumVec_, patch, allocateTime);
             resourcesManager_->allocate(sumField_, patch, allocateTime);
             resourcesManager_->allocate(sumTensor_, patch, allocateTime);
+            for (auto const& field : daughtonSums_)
+                resourcesManager_->allocate(*field, patch, allocateTime);
         }
 
 
@@ -432,6 +437,13 @@ namespace amr
                     assert(partBoundaryStrats_[i]->populationName() == ions[i].name());
                     partBoundaryStrats_[i]->apply(*patch, stage, time, dt);
                 }
+
+            // the 10 sums of the Daughton fit were deposited at these stages (patch strategy):
+            // complete the nodes the patches share, ghost nodes included (D8)
+            if (stage == core::ParticleBoundaryStage::Init
+                or stage == core::ParticleBoundaryStage::Moments)
+                for (auto& refiner : daughtonSumRefiners_)
+                    refiner.fill(level.getLevelNumber(), time);
         }
 
 
@@ -743,6 +755,9 @@ namespace amr
 
             for (auto& refiner : popDensityBorderSumRefiners_)
                 refiner.registerLevel(hierarchy, level);
+
+            for (auto& refiner : daughtonSumRefiners_)
+                refiner.registerLevel(hierarchy, level);
         }
 
 
@@ -945,6 +960,7 @@ namespace amr
 
             partBoundaryStrats_.clear(); // registerQuantities must be idempotent
             partBoundaryStrats_.reserve(popNames.size());
+            daughtonSumRefiners_.clear();
             for (std::size_t i = 0; i < popNames.size(); ++i)
             {
                 auto const [particlesId, densityId, fluxId] = resourcesManager_->getIDsList(
@@ -953,8 +969,51 @@ namespace amr
                 auto strat = std::make_shared<ParticleBoundaryPatchStrategyT>(*boundaryManager_,
                                                                               popNames[i]);
                 strat->registerIDs(particlesId, densityId, fluxId);
+                if (populationUsesFaceSums_(popNames[i]))
+                    strat->registerSumIDs(registerDaughtonSums_(popNames[i]));
                 partBoundaryStrats_.push_back(std::move(strat));
             }
+        }
+
+
+
+        //! true if a face of the domain reads the Daughton sums of @p population (usesFaceSums)
+        bool populationUsesFaceSums_(std::string const& population) const
+        {
+            for (std::size_t l = 0; l < 2 * dimension; ++l)
+                if (auto const* boundary
+                    = boundaryManager_->getBoundary(static_cast<core::BoundaryLocation>(l)))
+                    if (auto const condition = boundary->getParticleCondition(population);
+                        condition and condition->usesFaceSums())
+                        return true;
+            return false;
+        }
+
+        /**
+         * @brief The 10 sum fields of @p population for the Daughton fit (D8): node fields owned
+         * by this messenger, deposited by the particle boundary patch strategy at Init and
+         * Moments, then border-summed here like the population density. Returns their ids.
+         */
+        std::array<int, core::daughton::nbrSums> registerDaughtonSums_(std::string const& population)
+        {
+            std::array<int, core::daughton::nbrSums> ids;
+            for (std::size_t k = 0; k < core::daughton::nbrSums; ++k)
+            {
+                auto const name = "PHARE_daughtonSum" + std::to_string(k) + "_" + population;
+                auto const known = std::find_if(daughtonSums_.begin(), daughtonSums_.end(),
+                                                [&](auto const& f) { return f->name() == name; });
+                if (known == daughtonSums_.end())
+                {
+                    daughtonSums_.push_back(
+                        std::make_unique<FieldT>(name, core::HybridQuantity::Scalar::rho));
+                    resourcesManager_->registerResources(*daughtonSums_.back());
+                }
+                ids[k] = *resourcesManager_->getID(name);
+                daughtonSumRefiners_.emplace_back(resourcesManager_)
+                    .addStaticRefiner(name, nullptr, name,
+                                      std::make_shared<FieldGhostInterpOverlapFillPattern<GridLayoutT>>());
+            }
+            return ids;
         }
 
 
@@ -1159,6 +1218,9 @@ namespace amr
         std::vector<VecFieldGhostSumRefinerPool> popFluxBorderSumRefiners_;
         //! += density on ghost box overlap incomplete population moment nodes
         std::vector<FieldGhostSumRefinerPool> popDensityBorderSumRefiners_;
+        //! the 10 sum fields of the Daughton fit, per population that has a Daughton face (D8)
+        std::vector<std::unique_ptr<FieldT>> daughtonSums_;
+        std::vector<FieldGhostSumRefinerPool> daughtonSumRefiners_;
 
         InitRefinerPool electricInitRefiners_{resourcesManager_};
 
