@@ -221,7 +221,7 @@ TEST_F(DaughtonFace2D, refillErasesWhatDidNotComeInLeaversHandsTheStraysOver)
 }
 
 
-// ---------------------------------------------------------------- Leavers: the fit
+// ---------------------------------------------------------------- StepStart: the fit
 
 TEST_F(DaughtonFace2D, theFitOfAUniformMaxwellianGivesItsMoments)
 {
@@ -231,7 +231,7 @@ TEST_F(DaughtonFace2D, theFitOfAUniformMaxwellianGivesItsMoments)
     Moments moments{layout};
     loadMaxwellianInBox(arrays.domain, layout.AMRBox(), density, velocity, vth, 2000, 11,
                         fnv1a64("protons"), 0);
-    apply(d, ParticleBoundaryStage::Leavers, arrays, moments, 1.);
+    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1.);
 
     for (int j = 0; j <= static_cast<int>(nCellsY2D); ++j) // the end nodes too (doubled)
     {
@@ -254,7 +254,7 @@ TEST_F(DaughtonFace2D, theFitOnTheUpperFaceUsesTheNodesInsideItToo)
     Moments moments{layout};
     loadMaxwellianInBox(arrays.domain, layout.AMRBox(), density, velocity, vth, 2000, 13,
                         fnv1a64("protons"), 0);
-    apply(d, ParticleBoundaryStage::Leavers, arrays, moments, 1., dt, BoundaryLocation::XUpper);
+    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1., dt, BoundaryLocation::XUpper);
     auto const m = daughton::toMoments(d.nodeState({static_cast<int>(nCellsX2D), 4}));
     EXPECT_NEAR(density, m.n, 0.05 * density);
     EXPECT_NEAR(velocity[0], m.U[0], 0.05);
@@ -269,7 +269,7 @@ TEST_F(DaughtonFace2D, aNodeStartsFromTheTargetAndRelaxesWithMemoryTauR)
     Moments moments{layout};
     EXPECT_DOUBLE_EQ(density, d.nodeState({0, 4}).s0); // never fitted: the target
 
-    apply(d, ParticleBoundaryStage::Leavers, arrays, moments, 1.);
+    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1.);
     double const R = 1. - std::exp(-dt / (options.tauR * dx / vth[0])); // tau in dx / vth
     EXPECT_NEAR((1. - R) * density, d.nodeState({0, 4}).s0, 1e-12);
 }
@@ -281,7 +281,7 @@ TEST_F(DaughtonFace2D, thePullMovesTheStateTowardTheTarget)
     auto d = make(options);
     Arrays arrays{particleBox};
     Moments moments{layout};
-    apply(d, ParticleBoundaryStage::Leavers, arrays, moments, 1.);
+    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1.);
     double const P = 1. - std::exp(-dt / (options.tauT * dx / vth[0]));
     EXPECT_NEAR(P * density, d.nodeState({0, 4}).s0, 1e-12);
     EXPECT_NEAR(P * density * velocity[0], d.nodeState({0, 4}).s1[0], 1e-12);
@@ -296,12 +296,22 @@ TEST_F(DaughtonFace2D, aNodeIsFittedOncePerTime)
     Arrays arrays{particleBox};
     Moments moments{layout};
     double const R = 1. - std::exp(-dt / (options.tauR * dx / vth[0]));
-    apply(d, ParticleBoundaryStage::Leavers, arrays, moments, 1.);
+    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1.);
     EXPECT_NEAR((1. - R) * density, d.nodeState({0, 4}).s0, 1e-12);
-    apply(d, ParticleBoundaryStage::Leavers, arrays, moments, 1.);
+    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1.);
     EXPECT_NEAR((1. - R) * density, d.nodeState({0, 4}).s0, 1e-12);
-    apply(d, ParticleBoundaryStage::Leavers, arrays, moments, 1. + dt);
+    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1. + dt);
     EXPECT_NEAR((1. - R) * (1. - R) * density, d.nodeState({0, 4}).s0, 1e-12);
+}
+
+TEST_F(DaughtonFace2D, leaversDoesNotFit)
+{
+    // the fit is at StepStart, after the exchange; Leavers only hands the strays over
+    auto d = make({.tauR = 0., .tauT = inf});
+    Arrays arrays{particleBox};
+    Moments moments{layout};
+    apply(d, ParticleBoundaryStage::Leavers, arrays, moments, 1.);
+    EXPECT_DOUBLE_EQ(density, d.nodeState({0, 4}).s0); // still the target
 }
 
 TEST_F(DaughtonFace2D, frozenDoesNotFit)
@@ -309,7 +319,7 @@ TEST_F(DaughtonFace2D, frozenDoesNotFit)
     auto d = make({.frozen = true});
     Arrays arrays{particleBox};
     Moments moments{layout};
-    apply(d, ParticleBoundaryStage::Leavers, arrays, moments, 1.);
+    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1.);
     EXPECT_DOUBLE_EQ(density, d.nodeState({0, 4}).s0);
 }
 
