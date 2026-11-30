@@ -74,8 +74,8 @@ struct DaughtonOptions
  *   sums of a node at the end of the patch are doubled (half its order-1 hat is inside), which
  *   is exact for a uniform plasma; box9 uses the node itself for a missing neighbour. The
  *   border exchange of the sums (D8) will replace both.
- * - strays (particles entering a neighbour patch's cells) are handed over at Leavers, but the
- *   push of copies does not deposit them (open-BC stray code, step 6).
+ * - strays (particles entering a neighbour patch's cells): the updater deposits them in both
+ *   pushes (core::FaceStrays, handsStraysOver), this condition hands them over at Leavers.
  * - interpolation orders 2 and 3: the fit still uses the order-1 hat at nodes 1 and 2.
  *
  * Units: tau_R and tau_T are given in units of dx / vth, dx the mesh size along the normal and
@@ -154,6 +154,9 @@ public:
     {
         return ParticleBoundaryConditionType::Daughton;
     }
+
+    //! only the patch that owns a face cell draws for it: its strays have no twin
+    bool handsStraysOver() const override { return true; }
 
     bool actsAt(ParticleBoundaryStage const stage) const override
     {
