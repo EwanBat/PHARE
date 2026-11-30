@@ -372,7 +372,7 @@ TEST(InflowTwoPopulations, sameSeedGivesDifferentParticles)
         UsableVecField<2> F{"F", layout, HybridQuantity::Vector::V};
         S::Condition_t::data_type data{domain, patchGhost, stock, *rho, F};
         inflow.apply(ParticleBoundaryStage::Init, data, BoundaryLocation::XLower, ghost, layout,
-                     0.);
+                     0., /*dt=*/0.);
         std::vector<S::Particle_t> out(stock.begin(), stock.end());
         sortParticles(out);
         return out;

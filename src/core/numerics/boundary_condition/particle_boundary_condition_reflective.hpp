@@ -37,7 +37,7 @@ public:
     void apply(ParticleBoundaryStage const stage, data_type& /*data*/,
                BoundaryLocation const /*location*/,
                Box<int, Super::dimension> const& /*ghostBox*/, GridLayoutT const& /*gridLayout*/,
-               double const /*time*/) override
+               double const /*time*/, double const /*dt*/) override
     {
         switch (stage)
         {
@@ -51,6 +51,7 @@ public:
                 // that land in the patch back to domainParticles.
                 break;
             case ParticleBoundaryStage::Init:
+            case ParticleBoundaryStage::StepStart:
             case ParticleBoundaryStage::PredictedRefill:
             case ParticleBoundaryStage::Refill: break; // reflective does not act then
         }

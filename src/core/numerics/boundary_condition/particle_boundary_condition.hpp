@@ -36,6 +36,7 @@ enum class ParticleBoundaryConditionType : int {
  *
  *     Init              when the root level is created, or regridded
  *     Moments           then, once the domain particles are deposited
+ *     StepStart         at the start of each step, before anything moves
  *     ----              push of copies (domain_only, part 1 of the step)
  *     PredictedRefill   after it
  *     PredictedMoments  then, before the border sums
@@ -55,6 +56,7 @@ enum class ParticleBoundaryConditionType : int {
  *
  *                     Inflow                  Open                    Reflective
  *     Init            draw the stock          -                       -
+ *     StepStart       -                       -                       -
  *     PredictedRefill draw a temp stock at    -                       -
  *                     the new time
  *     PredictedMoments deposit the temp stock (to decide)             make rho and F symmetric
@@ -67,9 +69,20 @@ enum class ParticleBoundaryConditionType : int {
  * The "stock" is the set of particles kept in the ghost cells beyond the face. The "strays" are
  * stock particles that the real push took into a neighbour's cells (see strayBoxes): a copy for
  * inflow (the neighbour drew the same particle), the only one for open (a leaver).
+ *
+ * Time and dt given to apply():
+ *
+ *     stage                               time                dt
+ *     Init, Moments at level creation     the level's time    0 (no step there)
+ *     StepStart                           start of the step   duration of the step
+ *     all the others                      end of the step     duration of the step
+ *
+ * StepStart is the only moment where a condition knows the duration of the coming step before
+ * any particle moves: with an adaptive time step, it is chosen just before the step.
  */
 enum class ParticleBoundaryStage : int {
     Init,
+    StepStart,
     PredictedRefill,
     PredictedMoments,
     Refill,
@@ -276,11 +289,12 @@ public:
      * @param location the face that rules the box. It gives the normal direction and the side.
      * @param ghostBox the box of ghost cells, in AMR indices (like a particle's iCell).
      * @param gridLayout the layout of the patch.
-     * @param time the time of the step.
+     * @param time the time of the stage (see ParticleBoundaryStage).
+     * @param dt the duration of the step, 0 outside a step (see ParticleBoundaryStage).
      */
     virtual void apply(ParticleBoundaryStage const stage, data_type& data,
                        BoundaryLocation const location, Box<int, dimension> const& ghostBox,
-                       GridLayoutT const& gridLayout, double const time)
+                       GridLayoutT const& gridLayout, double const time, double const dt)
         = 0;
 };
 

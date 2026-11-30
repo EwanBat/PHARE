@@ -114,8 +114,11 @@ public:
     NO_DISCARD std::array<double, 3> const& thermalVelocity() const { return thermalVelocity_; }
     NO_DISCARD std::uint32_t nbrParticlesPerCell() const { return nbrParticlesPerCell_; }
 
-    /** @brief Inflow acts at every stage. */
-    bool actsAt(ParticleBoundaryStage const /*stage*/) const override { return true; }
+    /** @brief Inflow acts at every stage but StepStart. */
+    bool actsAt(ParticleBoundaryStage const stage) const override
+    {
+        return stage != ParticleBoundaryStage::StepStart;
+    }
 
     ParticleBoundaryConditionType getType() const override
     {
@@ -124,7 +127,8 @@ public:
 
     void apply(ParticleBoundaryStage const stage, data_type& data,
                BoundaryLocation const /*location*/, Box<int, Super::dimension> const& ghostBox,
-               GridLayoutT const& gridLayout, double const time) override
+               GridLayoutT const& gridLayout, double const time,
+               double const /*dt*/) override
     {
         auto& stock = data.levelGhostParticles;
 
@@ -190,6 +194,7 @@ public:
                 for (auto const& strays : strayBoxes(ghostBox, gridLayout.AMRBox()))
                     stock.erase_in(strays);
                 break;
+            case ParticleBoundaryStage::StepStart: break; // the inflow does not act then
         }
     }
 

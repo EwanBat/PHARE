@@ -36,7 +36,8 @@ public:
 
     void apply(ParticleBoundaryStage const stage, data_type& data,
                BoundaryLocation const /*location*/, Box<int, Super::dimension> const& ghostBox,
-               GridLayoutT const& gridLayout, double const /*time*/) override
+               GridLayoutT const& gridLayout, double const /*time*/,
+               double const /*dt*/) override
     {
         switch (stage)
         {
@@ -66,6 +67,7 @@ public:
                 break;
             }
             case ParticleBoundaryStage::Init:
+            case ParticleBoundaryStage::StepStart:
             case ParticleBoundaryStage::PredictedRefill:
             case ParticleBoundaryStage::Refill: break; // open does not act then
         }
