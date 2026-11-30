@@ -43,18 +43,21 @@ struct DaughtonOptions
  * toward the given outside state. The pieces are in daughton_injection.hpp; this class holds
  * the state between steps and calls them at the right moments:
  *
- *     StepStart         draw the particles that come in during the step (count, velocity), and
- *                       place them outside the face where they are at the start of the step
- *                       (entry b): PHARE's two pushes bring them in, with E and B
+ *     StepStart         fit: 10 sums of the domain particles at nodes 1 and 2 -> box9 ->
+ *                       relax (tau_R) -> pull (tau_T); then draw the particles that come in
+ *                       during the step (count, velocity), and place them outside the face where
+ *                       they are at the start of the step (entry b): PHARE's two pushes bring
+ *                       them in, with E and B
  *     PredictedMoments  deposit the ghost layer (deposit-only particles beyond the face, drawn
  *                       from the fit: they fill the outer half of the face node)
  *     Refill            erase the particles drawn at StepStart that did not come in
  *     Moments           deposit the ghost layer
- *     Leavers           hand the strays to the neighbour, then fit: 10 sums of the domain
- *                       particles at nodes 1 and 2 -> box9 -> relax (tau_R) -> pull (tau_T)
+ *     Leavers           hand the strays to the neighbour
  *
- * The fit is made after the new particles are in (fitting before collapsed T to 0.17 in the
- * sandbox), and used by the next step's StepStart: one step older, negligible next to tau_R.
+ * The fit sees the particles that came in during the last step (fitting before injecting
+ * collapsed T to 0.17 in the sandbox). It is made at StepStart, after the particle exchange:
+ * at Leavers, the particles crossing a patch end along the face (also a periodic one) were in
+ * transit, and the end nodes read ~10 % low (step 4: box mass -1.2 %).
  *
  * Along the face, each patch draws for its own face cells only. The state of a cell is the mean
  * of the states of its face nodes; its particles are uniform across the cell.
@@ -176,6 +179,12 @@ public:
         switch (stage)
         {
             case ParticleBoundaryStage::StepStart:
+                // fit first: after the particle exchange the domain holds exactly this patch's
+                // particles, the ones that came in during the last step included. At Leavers,
+                // the particles crossing a patch end along the face were still in transit
+                // (patchGhostParticles): the end nodes read ~10 % low (step 4, 2026-11-30)
+                if (!options_.frozen and dt > 0.)
+                    fit_(data.domainParticles, face, gridLayout, time, dt);
                 inject_(data.levelGhostParticles, face, ghostBox, gridLayout, time, dt);
                 break;
             case ParticleBoundaryStage::PredictedMoments:
@@ -198,8 +207,6 @@ public:
                     stock.export_particles(strays, data.patchGhostParticles);
                     stock.erase_in(strays);
                 }
-                if (!options_.frozen)
-                    fit_(data.domainParticles, face, gridLayout, time, dt);
                 break;
             }
             case ParticleBoundaryStage::Init:
@@ -418,7 +425,7 @@ private:
     }
 
     /**
-     * @brief Leavers: measure the 10 sums of the domain particles at nodes 1 and 2 inside the
+     * @brief StepStart: measure the 10 sums of the domain particles at nodes 1 and 2 inside the
      * face, with the order-1 hat, filter them (box9), relax them (Eq. 5) and pull them toward
      * the target, node by node.
      */
