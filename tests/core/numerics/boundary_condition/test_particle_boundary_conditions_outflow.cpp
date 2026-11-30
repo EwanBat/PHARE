@@ -86,7 +86,7 @@ struct OutflowFaceNodes : testing::Test
                ParticleBoundaryStage const stage = ParticleBoundaryStage::Moments)
     {
         data_type data{domain, patchGhost, stock, *(&rho), F};
-        outflow.apply(stage, data, location, box, layout, 0.);
+        outflow.apply(stage, data, location, box, layout, 0., /*dt=*/0.);
     }
 
     // the face boxes and the corner boxes of the patch, ghost width 1, as SAMRAI gives them

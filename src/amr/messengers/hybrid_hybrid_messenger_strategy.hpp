@@ -309,7 +309,7 @@ namespace amr
             // and a refined level's pushable level ghosts were just replaced), so draw it again
             if (levelNumber != rootLevelNumber or isRegriddingL0)
                 applyParticleBoundaryConditions(hybridModel.state.ions, *level, initDataTime,
-                                                core::ParticleBoundaryStage::Init);
+                                                /*dt=*/0., core::ParticleBoundaryStage::Init);
 
             // levelGhostNew will be refined in next firstStep
 
@@ -372,7 +372,8 @@ namespace amr
 
             // then the stock beyond the inflow faces is added to them
             applyParticleBoundaryConditions(static_cast<HybridModel&>(model).state.ions, level,
-                                            initDataTime, core::ParticleBoundaryStage::Init);
+                                            initDataTime, /*dt=*/0.,
+                                            core::ParticleBoundaryStage::Init);
         }
 
 
@@ -428,6 +429,7 @@ namespace amr
          * inflow stock lives beyond the face, where no split particle is.
          */
         void applyParticleBoundaryConditions(IonsT& ions, level_t& level, double const time,
+                                             double const dt,
                                              core::ParticleBoundaryStage const stage) override
         {
             PHARE_LOG_SCOPE(1, "HybridHybridMessengerStrategy::applyParticleBoundaryConditions");
@@ -444,7 +446,7 @@ namespace amr
                 {
                     // the strategies were made in the order of the populations
                     assert(partBoundaryStrats_[i]->populationName() == ions[i].name());
-                    partBoundaryStrats_[i]->apply(*patch, stage, time, ownership);
+                    partBoundaryStrats_[i]->apply(*patch, stage, time, dt, ownership);
                 }
             }
         }
@@ -651,7 +653,7 @@ namespace amr
             // last Refill of the cycle, so the same particles (draws are keyed by time)
             applyParticleBoundaryConditions(hybridModel.state.ions, level,
                                             afterPushCoarseTime_[level.getLevelNumber()],
-                                            core::ParticleBoundaryStage::Refill);
+                                            /*dt=*/0., core::ParticleBoundaryStage::Refill);
         }
 
 
@@ -718,7 +720,7 @@ namespace amr
 
             // first draw of the stock beyond the inflow faces
             applyParticleBoundaryConditions(hybridModel.state.ions, level, initDataTime,
-                                            core::ParticleBoundaryStage::Init);
+                                            /*dt=*/0., core::ParticleBoundaryStage::Init);
 
             // J ghosts need no filling here: J is computed locally by Ampere on
             // physical+1, exactly the layer the Ohm laplacian reads.

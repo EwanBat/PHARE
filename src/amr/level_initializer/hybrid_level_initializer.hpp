@@ -202,7 +202,7 @@ namespace solver
             // add what the physical faces give to the moments (the stock beyond an inflow or
             // outflow face, the mirror of a reflective face), as the solver does after each push.
             // On a refined level, only the conditions that act there (actsOnRefinedLevels).
-            messenger.applyParticleBoundaryConditions(ions, level, time,
+            messenger.applyParticleBoundaryConditions(ions, level, time, /*dt=*/0.,
                                                       core::ParticleBoundaryStage::Moments);
 
             // nodes on ghost box overlaps lack the neighbours' contributions: += them
