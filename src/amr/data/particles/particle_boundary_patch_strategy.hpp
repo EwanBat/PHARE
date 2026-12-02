@@ -152,11 +152,13 @@ private:
 
     /**
      * @brief Zero the 10 sum fields of @p patch and deposit, with the order-1 hat, the particles
-     * that the fit of a face reads (nodes 1 and 2 inside it): those in the 3 cells next to each
+     * that the fit of a face reads (the face node and node 1): those in the 2 cells next to each
      * face whose condition usesFaceSums(), along the whole face and the ghost overhang. That is
      * the domain particles, the ones in transit to a neighbour (patchGhostParticles: this patch
      * deposits them, the border sums carry it over) and the strays (in levelGhostParticles, in a
      * neighbour's cells, this patch holds the only copy). Nothing if no face here reads them.
+     * At Moments the Daughton condition then adds its ghost layer beyond the face (decision B,
+     * 2026-12-02): the face node of the sums is full, as the one of rho.
      */
     void depositSums_(SAMRAI::hier::Patch const& patch) const
     {
@@ -169,8 +171,8 @@ private:
                 auto const normal = static_cast<std::size_t>(core::getDirection(boundaryBox.location));
                 bool const lower  = core::getSide(boundaryBox.location) == core::Side::Lower;
                 auto band         = grow(domainBox, ghostWidth_[0]);
-                band.lower[normal] = lower ? domainBox.lower[normal] : domainBox.upper[normal] - 2;
-                band.upper[normal] = lower ? domainBox.lower[normal] + 2 : domainBox.upper[normal];
+                band.lower[normal] = lower ? domainBox.lower[normal] : domainBox.upper[normal] - 1;
+                band.upper[normal] = lower ? domainBox.lower[normal] + 1 : domainBox.upper[normal];
                 bands.push_back(band);
                 auto const s = core::strayBoxes(boundaryBox.box, domainBox);
                 strays.insert(strays.end(), s.begin(), s.end());

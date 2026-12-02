@@ -362,8 +362,7 @@ TEST(DaughtonStrayNearASeam, isDepositedOnceInEachPushThenHandedOver)
         EXPECT_NEAR(handsOver ? tracked : 0., P.depositedDensity(), 1e-12);
         EXPECT_NEAR(0., Q.depositedDensity(), 1e-12);
 
-        Daughton_t daughton{1., {0., 0., 0.}, {.1, .1, .1}, ParticleBoundaryInfo{"protons", 1, 1},
-                            DaughtonOptions{}};
+        Daughton_t daughton{ParticleBoundaryInfo{"protons", 1, 1}, DaughtonOptions{}};
         P.leavers(daughton);
         EXPECT_EQ(0u, countTracked(P.levelGhost));
         EXPECT_EQ(1u, exchanged(P, boxQ)); // the exchange gives it to Q's domain, once

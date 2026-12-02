@@ -395,17 +395,21 @@ private:
     }
 
     /** @brief Register boundary conditions to make a hybrid open face with the Daughton
-     *  injection (Daughton, Scudder & Karimabadi 2006).
+     *  injection (Daughton, Scudder & Karimabadi 2006, Sec. II.A).
      *
-     *  Fields as an open face: zero-gradient B and E. Particles, population by population:
+     *  Fields:
      *
-     *      listed in data["populations"]   ->  Daughton: they leave freely, and come in from a
-     *                                          Maxwellian fitted inside, pulled toward the given
-     *                                          outside state (density, velocity, vth)
-     *      not listed                      ->  Open: their particles leave freely
+     *      no "B"            ->  B divergence-free Neumann (zero gradient, as an open face)
+     *      "B" = [Bx,By,Bz]  ->  B divergence-free Dirichlet: the components along the face are
+     *                            set, the normal one comes from div B = 0
+     *      E                 ->  Neumann (zero gradient)
      *
-     *  Optional: tau_R (default 3) and tau_T (no key: no pull) in dx / vth, frozen (default
-     *  false: inject the given state, no fit).
+     *  Particles, population by population:
+     *
+     *      named in data["populations"] (a list of names)  ->  Daughton: they leave freely, and
+     *                                         come in from a Maxwellian fitted inside (space filter
+     *                                         box9, time filter tau_R in 1/Omega_ci, default 1)
+     *      not named                      ->  Open: their particles leave freely
      */
     static void register_daughton_open_conditions_(boundary_ptr_type& boundary,
                                                    initializer::PHAREDict const& data,
@@ -418,37 +422,45 @@ private:
         {
             if (!data.contains("populations"))
                 throw std::runtime_error("BoundaryFactory: DaughtonOpen requires 'populations'.");
-            auto const& listed = data["populations"];
-            for (auto const& [name, _] : listed)
+            auto const listed = data["populations"].template to<std::vector<std::string>>();
+            for (auto const& name : listed)
                 if (std::none_of(quantities.populations.begin(), quantities.populations.end(),
                                  [&](auto const& pop) { return pop.name == name; }))
                     throw std::runtime_error("BoundaryFactory: DaughtonOpen lists population '"
                                              + name + "', which the model does not have.");
 
-            register_hybrid_fields_<FieldBoundaryConditionType::DivergenceFreeTransverseNeumann,
-                                    FieldBoundaryConditionType::Neumann>(boundary, quantities);
+            if (data.contains("B"))
+            {
+                auto const B = initializer::parseDimXYZType<double, 3>(data, "B");
+                register_scalars_none_(boundary, quantities);
+                for (auto const quantity : quantities.vectors)
+                {
+                    if (quantity == physical_quantity_type::Vector::B)
+                        boundary->template registerFieldCondition<
+                            FieldBoundaryConditionType::DivergenceFreeTransverseDirichlet>(
+                            quantity, B, DirichletExtrapolation::Constant);
+                    else if (quantity == physical_quantity_type::Vector::E)
+                        boundary->template registerFieldCondition<
+                            FieldBoundaryConditionType::Neumann>(quantity);
+                    else
+                        boundary->template registerFieldCondition<
+                            FieldBoundaryConditionType::None>(quantity);
+                }
+            }
+            else
+                register_hybrid_fields_<FieldBoundaryConditionType::DivergenceFreeTransverseNeumann,
+                                        FieldBoundaryConditionType::Neumann>(boundary, quantities);
 
             if constexpr (!std::is_void_v<ParticleArrayT>)
             {
                 DaughtonOptions options;
-                options.tauR   = cppdict::get_value(data, "tau_R", options.tauR);
-                options.tauT   = data.contains("tau_T")
-                                     ? data["tau_T"].template to<double>()
-                                     : std::numeric_limits<double>::infinity();
-                options.frozen = cppdict::get_value(data, "frozen", options.frozen);
+                options.tauR = cppdict::get_value(data, "tau_R", options.tauR);
 
                 for (auto const& pop : quantities.populations)
                 {
-                    if (listed.contains(pop.name))
-                    {
-                        auto const& outside = listed[pop.name];
-                        auto const density  = outside["density"].template to<double>();
-                        auto const v = initializer::parseDimXYZType<double, 3>(outside, "velocity");
-                        auto const vth = initializer::parseDimXYZType<double, 3>(outside, "vth");
+                    if (std::find(listed.begin(), listed.end(), pop.name) != listed.end())
                         boundary->template registerParticleCondition<
-                            ParticleBoundaryConditionType::Daughton>(pop.name, density, v, vth,
-                                                                     pop, options);
-                    }
+                            ParticleBoundaryConditionType::Daughton>(pop.name, pop, options);
                     else
                         boundary->template registerParticleCondition<
                             ParticleBoundaryConditionType::Open>(pop.name);

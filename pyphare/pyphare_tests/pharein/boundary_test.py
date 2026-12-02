@@ -541,15 +541,11 @@ class TestSuperMagnetofastHybridInflowSimulationChecks(unittest.TestCase):
 
 
 class TestDaughtonOpenInputs(unittest.TestCase):
-    """What a user may give a daughton-open face (decisions of 2026-11-30)."""
+    """What a user may give a daughton-open face (2026-12-02: the paper's two filters only, B
+    divergence-free Neumann or, with 'B', Dirichlet)."""
 
     def _resolve(self, location="xlower", **bc_overrides):
-        bc = {
-            "type": "daughton-open",
-            "populations": {
-                "protons": {"density": 1.0, "velocity": [0.5, 0.0, 0.0], "vth": [1.0, 1.0, 1.0]}
-            },
-        }
+        bc = {"type": "daughton-open", "populations": ["protons"]}
         bc.update(bc_overrides)
         opposite = location[0] + ("upper" if location.endswith("lower") else "lower")
         return boundary.resolve_boundaries(
@@ -558,70 +554,56 @@ class TestDaughtonOpenInputs(unittest.TestCase):
             model_options=["HybridModel"],
         )[1][location]
 
-    def _population(self, **overrides):
-        pop = {"density": 1.0, "velocity": [0.5, 0.0, 0.0], "vth": [1.0, 1.0, 1.0]}
-        pop.update(overrides)
-        return {"protons": pop}
-
     def test_defaults(self):
         bc = self._resolve()
         self.assertIsInstance(bc, boundary.DaughtonOpenBoundary)
-        self.assertEqual(3.0, bc.tau_R)
-        self.assertEqual(5.0, bc.tau_T)
-        self.assertFalse(bc.frozen)
-        self.assertEqual((0.5, 0.0, 0.0), bc.populations["protons"]["velocity"])
+        self.assertEqual(["protons"], bc.populations)
+        self.assertEqual(1.0, bc.tau_R)
+        self.assertIsNone(bc.B)
 
     def test_hybrid_only(self):
         with self.assertRaises(ValueError):
             boundary.resolve_boundaries(
                 2,
                 domain_boundaries={
-                    "xlower": {"type": "daughton-open", "populations": self._population()},
+                    "xlower": {"type": "daughton-open", "populations": ["protons"]},
                     "xupper": {"type": "open"},
                 },
                 model_options=["MHDModel"],
             )
 
-    def test_scalar_velocity_is_the_inward_normal_speed(self):
-        for location, sign in (("xlower", 1.0), ("xupper", -1.0), ("ylower", 1.0)):
-            with self.subTest(location=location):
-                bc = self._resolve(location, populations=self._population(velocity=0.4))
-                self.assertEqual(sign * 0.4, bc.populations["protons"]["velocity"]["xyz".index(location[0])])
+    def test_populations_is_a_list_of_names(self):
+        self.assertEqual(["protons", "alpha"], self._resolve(populations=("protons", "alpha")).populations)
+        for bad in ("protons", [], [1], ["protons", "protons"], {"protons": {}}):
+            with self.subTest(populations=bad), self.assertRaises((ValueError, TypeError)):
+                self._resolve(populations=bad)
 
-    def test_the_velocity_may_point_out(self):
-        bc = self._resolve(populations=self._population(velocity=[-0.3, 0.0, 0.0]))
-        self.assertEqual(-0.3, bc.populations["protons"]["velocity"][0])
+    def test_tau_R(self):
+        self.assertEqual(0.0, self._resolve(tau_R=0).tau_R)  # no time filter
+        self.assertEqual(2.5, self._resolve(tau_R=2.5).tau_R)
+        for bad in (-1.0, float("nan"), float("inf"), True, "1"):
+            with self.subTest(tau_R=bad), self.assertRaises((ValueError, TypeError)):
+                self._resolve(tau_R=bad)
 
-    def test_every_key_of_a_population_is_required(self):
-        for key in ("density", "velocity", "vth"):
-            pop = {"density": 1.0, "velocity": [0.5, 0.0, 0.0], "vth": [1.0, 1.0, 1.0]}
-            del pop[key]
-            with self.subTest(key=key), self.assertRaises(KeyError):
-                self._resolve(populations={"protons": pop})
+    def test_the_given_b(self):
+        self.assertEqual((1.0, 0.0, 0.5), self._resolve(B=[1.0, 0.0, 0.5]).B)
+        for bad in ([1.0, 0.0], [True, 0.0, 0.0], "B"):
+            with self.subTest(B=bad), self.assertRaises((ValueError, TypeError)) as err:
+                self._resolve(B=bad)
+            self.assertIn("daughton-open", str(err.exception))
 
-    def test_refuses_a_cold_component(self):
-        with self.assertRaises(ValueError):
-            self._resolve(populations=self._population(vth=[1.0, 0.0, 1.0]))
-
-    def test_refuses_an_unknown_key(self):
-        with self.assertRaises(ValueError):
-            self._resolve(populations=self._population(temperature=1.0))
-        with self.assertRaises(ValueError):
-            self._resolve(tau=3.0)
-
-    def test_refuses_bad_taus_and_frozen(self):
-        for bad in ({"tau_R": -1.0}, {"tau_T": 0.0}, {"tau_T": float("nan")}, {"frozen": 1}):
-            with self.subTest(bad=bad), self.assertRaises((ValueError, TypeError)):
-                self._resolve(**bad)
-
-    def test_no_pull_warns_and_is_kept_as_none(self):
-        for no_pull in (None, float("inf")):
-            with self.subTest(tau_T=no_pull):
-                with warnings.catch_warnings(record=True) as caught:
-                    warnings.simplefilter("always")
-                    bc = self._resolve(tau_T=no_pull)
-                self.assertIsNone(bc.tau_T)
-                self.assertTrue(any("no pull" in str(w.message) for w in caught))
+    def test_refuses_the_removed_keys(self):
+        # removed on 2026-12-02: pull, frozen, test switches, relaxed ghost B, damping layer
+        for key, val in (
+            ("tau_T", 5.0),
+            ("frozen", True),
+            ("no_inward_drift", True),
+            ("inject", False),
+            ("B_relax", {"a": 0.2}),
+            ("damping_layer", {"thickness": 5, "nu_max": 0.09}),
+        ):
+            with self.subTest(key=key), self.assertRaises((ValueError, TypeError)):
+                self._resolve(**{key: val})
 
     def test_populate_dict_writes_what_cpp_reads(self):
         class Recorder:
@@ -634,22 +616,17 @@ class TestDaughtonOpenInputs(unittest.TestCase):
             def add_double(self, path, val):
                 self.values[path] = val
 
-            def add_bool(self, path, val):
-                self.values[path] = val
+            def add_vector_string(self, path, val):
+                self.values[path] = list(val)
 
-        for tau_T, has_key in ((5.0, True), (None, False)):
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                bc = self._resolve(tau_T=tau_T, frozen=True)
-            dp = Recorder()
-            bc.populate_dict(dp, "bc", 2)
-            self.assertEqual("daughton_open", dp.values["bc/type"])
-            self.assertEqual(1.0, dp.values["bc/populations/protons/density"])
-            self.assertEqual(0.5, dp.values["bc/populations/protons/velocity/x"])
-            self.assertEqual(1.0, dp.values["bc/populations/protons/vth/z"])
-            self.assertEqual(3.0, dp.values["bc/tau_R"])
-            self.assertEqual(has_key, "bc/tau_T" in dp.values)  # no key: no pull
-            self.assertIs(True, dp.values["bc/frozen"])
+        for B in (None, [0.0, 0.0, 0.0]):
+            with self.subTest(B=B):
+                dp = Recorder()
+                self._resolve(tau_R=0.5, B=B).populate_dict(dp, "bc", 2)
+                self.assertEqual("daughton_open", dp.values["bc/type"])
+                self.assertEqual(["protons"], dp.values["bc/populations"])
+                self.assertEqual(0.5, dp.values["bc/tau_R"])
+                self.assertEqual(B is not None, "bc/B/x" in dp.values)
 
 
 class TestBoundaryTypeEnum(unittest.TestCase):

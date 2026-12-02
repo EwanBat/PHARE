@@ -264,10 +264,12 @@ TEST(SuperMagnetofastHybridInflowFactory, refusesAMissingKey)
 
 // ---------------------------------------------------------------- daughton-open
 //
-//     fields      rho -> None, B -> DivergenceFreeTransverseNeumann, E -> Neumann (as "open")
-//     particles   a population listed in "populations" -> Daughton, with its outside state
-//                 a population not listed               -> Open
-//     options     tau_R (default 3), tau_T (no key: no pull), frozen (default false)
+//     fields      rho -> None, E -> Neumann (as "open")
+//                 B -> DivergenceFreeTransverseNeumann, or DivergenceFreeTransverseDirichlet if
+//                      "B" is given
+//     particles   a population named in "populations" (a list of names) -> Daughton
+//                 a population not named                               -> Open
+//     options     tau_R (default 1, in 1/Omega_ci)
 
 namespace
 {
@@ -276,18 +278,15 @@ using Daughton_t = ParticleBoundaryConditionDaughton<ParticleArrayT, Field1D, Gr
 PHAREDict daughtonDict()
 {
     PHAREDict dict;
-    dict["type"] = static_cast<int>(BoundaryType::DaughtonOpen);
-    addPopulation(dict, "protons", protonN, protonV, protonVth);
-    addPopulation(dict, "alpha", alphaN, alphaV, alphaVth);
-    dict["tau_R"]  = 2.5;
-    dict["tau_T"]  = 7.0;
-    dict["frozen"] = true;
+    dict["type"]        = static_cast<int>(BoundaryType::DaughtonOpen);
+    dict["populations"] = std::vector<std::string>{"protons", "alpha"};
+    dict["tau_R"]       = 2.5;
     return dict;
 }
 } // namespace
 
 
-TEST(DaughtonOpenFactory, registersTheFieldConditionsOfAnOpenFace)
+TEST(DaughtonOpenFactory, withoutBTheFieldsAreThoseOfAnOpenFace)
 {
     auto boundary = create(daughtonDict());
     ASSERT_NE(boundary, nullptr);
@@ -299,46 +298,49 @@ TEST(DaughtonOpenFactory, registersTheFieldConditionsOfAnOpenFace)
 }
 
 
-TEST(DaughtonOpenFactory, listedPopulationsGetDaughtonWithTheirOutsideStateAndTheOptions)
+TEST(DaughtonOpenFactory, withAGivenBTheTransverseBIsDirichlet)
+{
+    auto dict = daughtonDict();
+    addVector(dict, "B", faceB);
+    auto boundary = create(dict);
+    EXPECT_EQ(FBC::None, boundary->getFieldCondition(Scalar::rho)->getType());
+    EXPECT_EQ(FBC::DivergenceFreeTransverseDirichlet,
+              boundary->getFieldCondition(Vector::B)->getType());
+    EXPECT_EQ(FBC::Neumann, boundary->getFieldCondition(Vector::E)->getType());
+}
+
+
+TEST(DaughtonOpenFactory, namedPopulationsGetDaughtonWithTauR)
 {
     auto boundary = create(daughtonDict());
-    for (auto const& [name, n, v, vth] :
-         {std::tuple{"protons", protonN, protonV, protonVth},
-          std::tuple{"alpha", alphaN, alphaV, alphaVth}})
+    for (auto const name : {"protons", "alpha"})
     {
         auto bc = boundary->getParticleCondition(name);
         ASSERT_NE(bc, nullptr) << name;
         EXPECT_EQ(PBC::Daughton, bc->getType()) << name;
         auto d = std::dynamic_pointer_cast<Daughton_t>(bc);
         ASSERT_NE(d, nullptr) << name;
-        EXPECT_DOUBLE_EQ(n, d->density()) << name;
-        EXPECT_EQ(v, d->velocity()) << name;
-        EXPECT_EQ(vth, d->thermalVelocity()) << name;
         EXPECT_DOUBLE_EQ(2.5, d->options().tauR);
-        EXPECT_DOUBLE_EQ(7.0, d->options().tauT);
-        EXPECT_TRUE(d->options().frozen);
     }
     EXPECT_EQ(PBC::Open, boundary->getParticleCondition("beam")->getType());
 }
 
 
-TEST(DaughtonOpenFactory, withoutTauTThereIsNoPullAndTheDefaultsApply)
+TEST(DaughtonOpenFactory, theDefaultTauRIsOne)
 {
     PHAREDict dict;
-    dict["type"] = static_cast<int>(BoundaryType::DaughtonOpen);
-    addPopulation(dict, "protons", protonN, protonV, protonVth);
+    dict["type"]        = static_cast<int>(BoundaryType::DaughtonOpen);
+    dict["populations"] = std::vector<std::string>{"protons"};
     auto d = std::dynamic_pointer_cast<Daughton_t>(create(dict)->getParticleCondition("protons"));
     ASSERT_NE(d, nullptr);
-    EXPECT_DOUBLE_EQ(3.0, d->options().tauR);
-    EXPECT_TRUE(std::isinf(d->options().tauT));
-    EXPECT_FALSE(d->options().frozen);
+    EXPECT_DOUBLE_EQ(1.0, d->options().tauR);
 }
 
 
 TEST(DaughtonOpenFactory, refusesAPopulationTheModelDoesNotHave)
 {
-    auto dict = daughtonDict();
-    addPopulation(dict, "protns", 1.0, protonV, protonVth); // a typo
+    auto dict           = daughtonDict();
+    dict["populations"] = std::vector<std::string>{"protons", "protns"}; // a typo
     EXPECT_THROW(create(dict), std::runtime_error);
 }
 
