@@ -8,6 +8,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <iostream>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -120,6 +122,72 @@ TEST(DaughtonSums, safeFloorsTheDensityAndTheDiagonalPressure)
 }
 
 
+// ---------------------------------------------------------------- usable (2026-12-01)
+
+TEST(DaughtonUsable, aFullMaxwellianIsUsable)
+{
+    EXPECT_TRUE(usable(tiltedMaxwellian(), 1e-6));
+    EXPECT_TRUE(usable(toMoments(maxwellianSums(0.3, {0., 0., 0.}, {0.6, 0.6, 0.6})), 1e-6));
+}
+
+TEST(DaughtonUsable, anEmptyNodeOrANegligibleDensityIsNot)
+{
+    EXPECT_FALSE(usable(toMoments(Sums{}), 1e-6));
+    auto const tiny = toMoments(maxwellianSums(1e-9, {0., 0., 0.}, {0.6, 0.6, 0.6}));
+    EXPECT_FALSE(usable(tiny, 1e-6));
+}
+
+TEST(DaughtonUsable, aValueThatIsNotFiniteIsNot)
+{
+    auto m = tiltedMaxwellian();
+    m.U[1] = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_FALSE(usable(m, 1e-6));
+    m      = tiltedMaxwellian();
+    m.P[4] = std::numeric_limits<double>::infinity();
+    EXPECT_FALSE(usable(m, 1e-6));
+}
+
+TEST(DaughtonUsable, aNegativeOrZeroVarianceIsNot)
+{
+    auto m                 = tiltedMaxwellian();
+    m.P[pairIndex(2, 2)]   = -1e-3; // round-off of S2 - S1 S1 / S0
+    EXPECT_FALSE(usable(m, 1e-6));
+    m                      = tiltedMaxwellian();
+    m.P[pairIndex(1, 1)]   = 0.;
+    EXPECT_FALSE(usable(m, 1e-6));
+}
+
+TEST(DaughtonUsable, twoParticlesGiveASingularCovarianceThatIsNot)
+{
+    // the case that stopped the Daughton 2006 run: two particles span one direction only
+    Sums s;
+    s.add(0.04, {0.3, -0.5, 0.9});
+    s.add(0.04, {-0.2, 0.4, 0.7});
+    auto const m = toMoments(s);
+    EXPECT_GT(m.n, 1e-6);
+    EXPECT_FALSE(usable(m, 1e-6));
+
+    // and why: drawn from as it is (after safe), the tangents are far outside the particles'
+    // velocities (the covariance's inverse multiplies round-off)
+    auto const v = crossingVelocity(safe(m), 0, 1., 0.7, 1.3, -0.8);
+    bool const absurd = !std::isfinite(v[1]) or !std::isfinite(v[2]) or std::abs(v[1]) > 10.
+                        or std::abs(v[2]) > 10.;
+    // not asserted: round-off decides how bad it is; printed to see it
+    std::cout << "two-particle draw: " << v[0] << " " << v[1] << " " << v[2]
+              << (absurd ? " (absurd)" : "") << "\n";
+}
+
+TEST(DaughtonUsable, manyParticlesOfAMaxwellianAreUsable)
+{
+    std::mt19937_64 rng{7};
+    std::normal_distribution<double> g;
+    Sums s;
+    for (int i = 0; i < 50; ++i)
+        s.add(0.04, {0.6 * g(rng), 0.6 * g(rng) + 0.9, 0.6 * g(rng)});
+    EXPECT_TRUE(usable(toMoments(s), 1e-6));
+}
+
+
 // ---------------------------------------------------------------- filters
 
 TEST(DaughtonFilters, box9WeightsAddUpToOne)
@@ -144,7 +212,7 @@ TEST(DaughtonFilters, normalBlendIsThreeQuartersNode1)
 TEST(DaughtonFilters, relaxFractionLimits)
 {
     EXPECT_EQ(1., relaxFraction(0.1, 0.));                                       // no memory
-    EXPECT_EQ(0., relaxFraction(0.1, std::numeric_limits<double>::infinity())); // pull off
+    EXPECT_EQ(0., relaxFraction(0.1, std::numeric_limits<double>::infinity())); // held
     EXPECT_NEAR(1. - std::exp(-0.1 / 3.), relaxFraction(0.1, 3.), 1e-16);
 }
 
@@ -161,14 +229,6 @@ TEST(DaughtonFilters, relaxOverManyStepsForgetsTheStartWithMemoryTau)
     EXPECT_NEAR(1. - std::exp(-1.), state.s0, 1e-12);
 }
 
-TEST(DaughtonFilters, pullMovesThatFractionOfTheGapTowardTheTarget)
-{
-    Sums state, target;
-    state.s0  = 1.;
-    target.s0 = 2.;
-    EXPECT_DOUBLE_EQ(1.25, pull(state, target, 0.25).s0);
-    EXPECT_DOUBLE_EQ(1., pull(state, target, 0.).s0); // pull off
-}
 
 
 // ---------------------------------------------------------------- special functions

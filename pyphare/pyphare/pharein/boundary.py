@@ -148,7 +148,7 @@ def normalize_mask_layer(location, layer):
 class OpenBoundary(Boundary):
     """Open face. MHD: zero-gradient. Hybrid: outflow (particles leave, nothing comes back),
     with an optional damping layer (see normalize_damping_layer). The layer is taken by hybrid
-    open faces only (and later daughton-open); inflow and reflective faces refuse the key, and
+    open faces only; inflow, daughton-open and reflective faces refuse the key, and
     in a mixed hybrid/MHD run the MHD levels ignore it."""
 
     type = "open"
@@ -292,7 +292,7 @@ def check_ghost_layer_crossing(boundaries, time_step, dl, interp_order):
     if time_step is None:
         return
     for location, bc in boundaries.items():
-        if not isinstance(bc, (SuperMagnetofastHybridInflowBoundary, DaughtonOpenBoundary)):
+        if not isinstance(bc, SuperMagnetofastHybridInflowBoundary):
             continue
         normal = _BOUNDARY_NORMAL_INDEX[location[0]]
         for name, pop in bc.populations.items():
@@ -475,20 +475,20 @@ class SuperMagnetofastHybridInflowBoundary(Boundary):
 
 @dataclass
 class DaughtonOpenBoundary(Boundary):
-    """Hybrid open face with the Daughton, Scudder & Karimabadi 2006 injection.
+    """Hybrid open face with the Daughton, Scudder & Karimabadi 2006 injection (Sec. II.A).
 
     Particles leave freely through the face. New particles come in from a drifting Maxwellian
-    fitted to the plasma just inside the face, relaxed in time (tau_R) and pulled toward the
-    given outside state (tau_T). B and E: zero gradient, as an "open" face.
+    fitted to the plasma at the face, with the paper's two filters only: a 9-point space filter
+    centred on the face node and a time filter of memory tau_R (in 1/Omega_ci, default 1). The
+    face node also holds the ghost layer drawn from the previous state, so in effect the memory
+    is about 2 tau_R; tau_R = 0 still keeps about one step of memory.
 
-    'populations' gives the outside state of each population that comes in, for example
-    {"protons": {"density": 1.0, "velocity": [0.5, 0, 0], "vth": [1, 1, 1]}}. All three keys
-    are required. The velocity may point out of the box (a plasma that leaves). Every vth
-    component must be positive. Populations not listed only leave.
+    'populations' names the populations that come in, for example ["protons"]. Populations not
+    named only leave.
 
-    tau_R and tau_T are in units of dx / vth (dx along the normal, vth the population's vth
-    along the normal). tau_T = None: no pull (the face then drifts slowly, see the sandbox
-    runs). frozen = True injects the given state with no fit: the exact reference.
+    Fields: without 'B', B is divergence-free Neumann (zero gradient). With 'B' = [Bx, By, Bz],
+    the components of B along the face are set to it (Dirichlet) and the normal one comes from
+    div B = 0. E: zero gradient in both cases.
     """
 
     type = "daughton-open"
@@ -496,108 +496,73 @@ class DaughtonOpenBoundary(Boundary):
     populations: object
     location: InitVar[str]
     ndim: InitVar[int]
-    tau_R: object = 3.0
-    tau_T: object = 5.0
-    frozen: object = False
+    tau_R: object = 1.0
+    B: object = None  # optional: Dirichlet on the components of B along the face
 
     def __post_init__(self, location, ndim):
-        if not isinstance(self.populations, dict) or not self.populations:
-            raise ValueError(
-                f"'populations' at daughton-open boundary '{location}' must be a non-empty "
-                f"dict {{population name: {{density, velocity, vth}}}}, got {self.populations!r}"
-            )
-        self.populations = {
-            name: _normalize_daughton_population(location, name, pop, ndim)
-            for name, pop in self.populations.items()
-        }
-        self.tau_R = _normalize_inflow_scalar(location, "tau_R", self.tau_R, ndim)
-        if self.tau_R < 0:
-            raise ValueError(
-                f"'tau_R' at daughton-open boundary '{location}' must not be negative, "
-                f"got {self.tau_R!r}"
-            )
-        if self.tau_T is not None and not (
-            isinstance(self.tau_T, numbers.Real) and math.isinf(self.tau_T)
+        where = f"daughton-open boundary '{location}'"
+        if isinstance(self.populations, str) or not isinstance(
+            self.populations, (list, tuple)
         ):
-            self.tau_T = _normalize_inflow_scalar(
-                location, "tau_T", self.tau_T, ndim, positive=True
-            )
-        else:
-            import warnings
-
-            warnings.warn(
-                f"daughton-open boundary '{location}': no pull toward the outside state "
-                f"(tau_T = {self.tau_T!r}). Without it the face drifts for ever (sandbox "
-                f"runs 4 and 5).",
-                UserWarning,
-                stacklevel=3,
-            )
-            self.tau_T = None
-        if not isinstance(self.frozen, bool):
             raise TypeError(
-                f"'frozen' at daughton-open boundary '{location}' must be a bool, "
-                f"got {self.frozen!r}"
+                f"'populations' at {where} must be a list of population names, "
+                f"got {self.populations!r}"
             )
+        if not self.populations:
+            raise ValueError(f"'populations' at {where} must name at least one population")
+        for name in self.populations:
+            if not isinstance(name, str):
+                raise TypeError(f"population names at {where} must be strings, got {name!r}")
+        if len(set(self.populations)) != len(self.populations):
+            raise ValueError(f"'populations' at {where} names a population twice: {self.populations!r}")
+        self.populations = list(self.populations)
+
+        tau_R = self.tau_R
+        if (
+            isinstance(tau_R, bool)
+            or not isinstance(tau_R, numbers.Real)
+            or not math.isfinite(tau_R)
+            or tau_R < 0
+        ):
+            raise ValueError(
+                f"'tau_R' at {where} must be a finite number >= 0 (in 1/Omega_ci), got {tau_R!r}"
+            )
+        self.tau_R = float(tau_R)
+
+        if self.B is not None:
+            self.B = _normalize_daughton_vector(location, "B", self.B)
 
     def populate_dict(self, dp, bc_path, ndim):
         super().populate_dict(dp, bc_path, ndim)
-        for name, pop in self.populations.items():
-            pop_path = f"{bc_path}/populations/{name}"
-            dp.add_double(f"{pop_path}/density", pop["density"])
-            _add_inflow_vector(dp, pop_path, "velocity", pop["velocity"])
-            _add_inflow_vector(dp, pop_path, "vth", pop["vth"])
+        dp.add_vector_string(f"{bc_path}/populations", self.populations)
         dp.add_double(f"{bc_path}/tau_R", self.tau_R)
-        if self.tau_T is not None:  # no key: no pull
-            dp.add_double(f"{bc_path}/tau_T", self.tau_T)
-        dp.add_bool(f"{bc_path}/frozen", self.frozen)
+        if self.B is not None:
+            _add_inflow_vector(dp, bc_path, "B", self.B)
 
 
-def _normalize_daughton_population(location, name, pop, ndim):
-    """The outside state of one population at a daughton-open face: {density, velocity, vth},
-    all required. A scalar velocity is the inward normal speed (as for an inflow face); a
-    vector may point anywhere. Every vth component must be positive (the flux and the unit of
-    tau_R, tau_T need a thermal spread)."""
-    where = f"daughton-open boundary '{location}'"
-    if not isinstance(name, str):
-        raise TypeError(f"population names at {where} must be strings, got {name!r}")
-    if not isinstance(pop, dict):
-        raise TypeError(f"population '{name}' at {where} must be a dict, got {pop!r}")
-    allowed = ("density", "velocity", "vth")
-    unexpected = [key for key in pop if key not in allowed]
-    if unexpected:
+def _normalize_daughton_scalar(location, key, val):
+    """A finite float of a daughton-open face (a bool is refused, it is not a number here)."""
+    if isinstance(val, bool) or not isinstance(val, numbers.Real) or not math.isfinite(val):
         raise ValueError(
-            f"population '{name}' at {where} does not take {unexpected}; "
-            f"expected keys: {list(allowed)}"
+            f"'{key}' at daughton-open boundary '{location}' must be a finite number, got {val!r}"
         )
-    for key in allowed:
-        if key not in pop:
-            raise KeyError(f"population '{name}' at {where} requires '{key}'")
+    return float(val)
 
-    velocity = pop["velocity"]
-    if isinstance(velocity, numbers.Real):
-        normal_idx = _BOUNDARY_NORMAL_INDEX[location[0]]
-        sign = 1.0 if location[1:] == "lower" else -1.0
-        v = [0.0, 0.0, 0.0]
-        v[normal_idx] = sign * _normalize_inflow_scalar(
-            location, f"{name}/velocity", velocity, ndim
+
+def _normalize_daughton_vector(location, key, vec):
+    """A 3-vector of finite floats of a daughton-open face."""
+    try:
+        comps = list(vec)
+    except TypeError:
+        raise TypeError(
+            f"'{key}' at daughton-open boundary '{location}' must be a 3-vector, got {vec!r}"
         )
-        velocity = tuple(v)
-    else:
-        velocity = _normalize_inflow_vector(location, f"{name}/velocity", velocity, ndim)
-
-    vth = _normalize_thermal_velocity(location, pop["vth"], ndim)
-    if not all(c > 0 for c in vth):
+    if len(comps) != 3:
         raise ValueError(
-            f"population '{name}' at {where}: every 'vth' component must be positive, "
-            f"got {pop['vth']!r}"
+            f"'{key}' at daughton-open boundary '{location}' must be a 3-vector, "
+            f"got {len(comps)} components"
         )
-    return {
-        "density": _normalize_inflow_scalar(
-            location, f"{name}/density", pop["density"], ndim, positive=True
-        ),
-        "velocity": velocity,
-        "vth": vth,
-    }
+    return tuple(_normalize_daughton_scalar(location, f"{key}[{i}]", c) for i, c in enumerate(comps))
 
 
 # ------------------------------------------------------------------------------

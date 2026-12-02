@@ -18,9 +18,9 @@
  *
  * One face node, once per step:
  *
- *     particles near the face ──► 10 sums (Sums) at the first two nodes inside
+ *     particles near the face + ghost layer ──► 10 sums (Sums) at the face node and node 1
  *       ──► normalBlend + faceSmooth (box9: ¾ ¼ along the normal, ¼ ½ ¼ along the face)
- *       ──► relax  (Eq. 5, memory tau_R)  ──► pull toward the given outside state (tau_T)
+ *       ──► relax  (Eq. 5, memory tau_R)
  *       ──► toMoments: n, U, P
  *       ──► inwardFlux (Eq. 7) ──► expectedCount, InjectionCounter (Eq. 8: whole particles,
  *           the remainder kept for the next step)
@@ -136,7 +136,7 @@ inline Sums toSums(Moments const& m)
 
 /**
  * @brief The sums of a drifting Maxwellian of density @p n, bulk velocity @p V and thermal
- * velocity @p Vth (standard deviation per component, as PHARE's input): the target of the pull.
+ * velocity @p Vth (standard deviation per component, as PHARE's input): a known state (tests).
  */
 inline Sums maxwellianSums(double const n, std::array<double, 3> const& V,
                            std::array<double, 3> const& Vth)
@@ -164,16 +164,53 @@ inline Moments safe(Moments m)
 }
 
 
+/**
+ * @brief Can a face cell inject from @p m (before safe())? No if a value is not finite, if the
+ * density is not above @p nMin, or if the velocity covariance P / n is not clearly positive
+ * definite: det of the correlation matrix (C_ab / sqrt(C_aa C_bb)) not above @p minCorrDet.
+ *
+ * Why (2026-12-01): a node that holds only a few particles of a population (one far from its own
+ * Harris sheet) gives a nearly singular covariance, rank 1 with two particles. Eqs. 11 and 13 then
+ * divide by ~0 and draw tangents of ~10^3 vth (a particle moved 2 cells in one step and stopped
+ * the run). The time filter only hid it by mixing in older steps; with tau_R = 0 it came after 38
+ * iterations. Such a node has no reliable state to continue outside: it injects nothing.
+ */
+inline bool usable(Moments const& m, double const nMin, double const minCorrDet = 1e-6)
+{
+    if (!std::isfinite(m.n) or !(m.n > nMin))
+        return false;
+    for (auto const u : m.U)
+        if (!std::isfinite(u))
+            return false;
+    for (auto const p : m.P)
+        if (!std::isfinite(p))
+            return false;
+    std::array<double, 3> d;
+    for (std::size_t a = 0; a < 3; ++a)
+    {
+        d[a] = m.P[pairIndex(a, a)];
+        if (!(d[a] > 0.))
+            return false;
+    }
+    auto const r = [&](std::size_t const a, std::size_t const b) {
+        return m.P[pairIndex(a, b)] / std::sqrt(d[a] * d[b]);
+    };
+    double const r01 = r(0, 1), r02 = r(0, 2), r12 = r(1, 2);
+    double const det = 1. + 2. * r01 * r02 * r12 - r01 * r01 - r02 * r02 - r12 * r12;
+    return det > minCorrDet;
+}
+
+
 // --------------------------------------------------------------------------- filters
 
 /**
- * @brief The paper's 9-point filter, part along the normal: node 1 (the first node whose shape
- * support is all inside) and node 2, with the missing outer layer set equal to node 1 (zero
- * normal gradient, the paper's Eq. 1): (1/4 + 1/2) node 1 + 1/4 node 2.
+ * @brief The paper's 9-point filter, part along the normal, centred on the face node (node 0,
+ * completed by the ghost layer), with the missing node -1 set equal to node 0 (zero normal
+ * gradient): (1/4 + 1/2) node 0 + 1/4 node 1.
  */
-inline Sums normalBlend(Sums const& node1, Sums const& node2)
+inline Sums normalBlend(Sums const& node0, Sums const& node1)
 {
-    return 0.75 * node1 + 0.25 * node2;
+    return 0.75 * node0 + 0.25 * node1;
 }
 
 
@@ -186,7 +223,7 @@ inline Sums faceSmooth(Sums const& before, Sums const& centre, Sums const& after
 
 /**
  * @brief The fraction 1 - exp(-dt / tau) that a relaxation of memory @p tau takes in one step of
- * @p dt. tau = 0 gives 1 (no memory); tau = +infinity gives 0 (frozen, or a pull turned off).
+ * @p dt. tau = 0 gives 1 (no memory); tau = +infinity gives 0 (the state is held).
  */
 inline double relaxFraction(double const dt, double const tau)
 {
@@ -202,16 +239,6 @@ inline double relaxFraction(double const dt, double const tau)
 inline Sums relax(Sums const& state, Sums const& measured, double const R)
 {
     return R * measured + (1. - R) * state;
-}
-
-
-/**
- * @brief Pull toward the given outside state: state <- state + P (target - state),
- * P = relaxFraction(dt, tau_T). Without it the face random-walks for ever (sandbox runs 4, 5).
- */
-inline Sums pull(Sums const& state, Sums const& target, double const P)
-{
-    return state + P * (target - state);
 }
 
 

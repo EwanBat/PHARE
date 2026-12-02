@@ -56,8 +56,18 @@ struct DaughtonFace2D : testing::Test
 
     DaughtonT make(DaughtonOptions const& options, std::uint32_t const particlesPerCell = ppc) const
     {
-        return DaughtonT{density, velocity, vth, ParticleBoundaryInfo{"protons", particlesPerCell, 7},
-                         options};
+        return DaughtonT{ParticleBoundaryInfo{"protons", particlesPerCell, 7}, options};
+    }
+
+    // a face held at a known state: every face node (both x faces) set to the Maxwellian of
+    // (density, velocity, vth), never updated (tau_R = +infinity)
+    DaughtonT held(std::uint32_t const particlesPerCell = ppc, double const n = density) const
+    {
+        auto d = make({.tauR = inf}, particlesPerCell);
+        for (int const i : {0, static_cast<int>(nCellsX2D)})
+            for (int j = -1; j <= static_cast<int>(nCellsY2D) + 1; ++j)
+                d.setNodeState({i, j}, daughton::maxwellianSums(n, velocity, vth));
+        return d;
     }
 
     struct Moments
@@ -94,7 +104,7 @@ struct DaughtonFace2D : testing::Test
         condition.apply(stage, data, location, box, layout, time, step);
     }
 
-    // expected new particles per face cell and step, for the given state (frozen)
+    // expected new particles per face cell and step, for the held state
     double expectedPerCell() const
     {
         double const Vt   = std::sqrt(2.) * vth[0];
@@ -122,9 +132,9 @@ TEST_F(DaughtonFace2D, actsAtTheStagesOfThePlanOnly)
 
 // ---------------------------------------------------------------- StepStart: count and entry
 
-TEST_F(DaughtonFace2D, frozenInjectsTheExactFluxOverManySteps)
+TEST_F(DaughtonFace2D, aHeldStateInjectsTheExactFluxOverManySteps)
 {
-    auto d = make({.frozen = true});
+    auto d = held();
     Arrays arrays{particleBox};
     Moments moments{layout};
     int const steps = 300;
@@ -142,7 +152,7 @@ TEST_F(DaughtonFace2D, frozenInjectsTheExactFluxOverManySteps)
 
 TEST_F(DaughtonFace2D, newParticlesStartOutsideAndOneStraightStepBringsThemIn)
 {
-    auto d = make({.frozen = true});
+    auto d = held();
     Arrays arrays{particleBox};
     Moments moments{layout};
     apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 0.);
@@ -162,7 +172,7 @@ TEST_F(DaughtonFace2D, newParticlesStartOutsideAndOneStraightStepBringsThemIn)
 
 TEST_F(DaughtonFace2D, onTheUpperFaceTheyComeInTheOtherWay)
 {
-    auto d = make({.frozen = true});
+    auto d = held();
     Arrays arrays{particleBox};
     Moments moments{layout};
     apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 0., dt, BoundaryLocation::XUpper);
@@ -177,7 +187,7 @@ TEST_F(DaughtonFace2D, onTheUpperFaceTheyComeInTheOtherWay)
 
 TEST_F(DaughtonFace2D, aZeroDtDrawsNothing)
 {
-    auto d = make({.frozen = true});
+    auto d = held();
     Arrays arrays{particleBox};
     Moments moments{layout};
     apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 0., 0.);
@@ -186,8 +196,8 @@ TEST_F(DaughtonFace2D, aZeroDtDrawsNothing)
 
 TEST_F(DaughtonFace2D, theSameTimeGivesTheSameParticlesAnotherTimeOthers)
 {
-    auto d1 = make({.frozen = true});
-    auto d2 = make({.frozen = true});
+    auto d1 = held();
+    auto d2 = held();
     Arrays a1{particleBox}, a2{particleBox}, a3{particleBox};
     Moments m{layout};
     apply(d1, ParticleBoundaryStage::StepStart, a1, m, 0.5);
@@ -202,11 +212,46 @@ TEST_F(DaughtonFace2D, theSameTimeGivesTheSameParticlesAnotherTimeOthers)
 }
 
 
+TEST_F(DaughtonFace2D, theWeightOfANewParticleIsTheFittedDensityOverPpc)
+{
+    // a 4 times smaller density gives 4 times lighter particles, and about as many of them
+    auto dense = held(ppc, density);
+    auto light = held(ppc, density / 4.);
+    Arrays a1{particleBox}, a2{particleBox};
+    Moments m{layout};
+    std::size_t n1 = 0, n2 = 0;
+    for (int k = 0; k < 100; ++k)
+    {
+        a1.stock.clear();
+        a2.stock.clear();
+        apply(dense, ParticleBoundaryStage::StepStart, a1, m, k * dt);
+        apply(light, ParticleBoundaryStage::StepStart, a2, m, k * dt);
+        n1 += a1.stock.size();
+        n2 += a2.stock.size();
+        for (auto const& p : a2.stock)
+            EXPECT_DOUBLE_EQ(density / 4. / ppc, p.weight);
+    }
+    ASSERT_GT(n2, 0u);
+    EXPECT_NEAR(static_cast<double>(n1), static_cast<double>(n2), nCellsY2D);
+}
+
+TEST_F(DaughtonFace2D, aNodeNeverFittedInjectsNothing)
+{
+    // no fit (dt = 0 at StepStart): the nodes hold no state
+    auto d = make({});
+    Arrays arrays{particleBox};
+    Moments moments{layout};
+    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 0., 0.);
+    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 0.1);
+    EXPECT_EQ(0u, arrays.stock.size()); // empty domain: the first fit measures nothing either
+}
+
+
 // ---------------------------------------------------------------- Refill, Leavers: what stays
 
 TEST_F(DaughtonFace2D, refillErasesWhatDidNotComeInLeaversHandsTheStraysOver)
 {
-    auto d = make({.frozen = true});
+    auto d = make({});
     Arrays arrays{particleBox};
     Moments moments{layout};
     using P = Particle<2>;
@@ -227,8 +272,8 @@ TEST_F(DaughtonFace2D, refillErasesWhatDidNotComeInLeaversHandsTheStraysOver)
 
 TEST_F(DaughtonFace2D, theFitOfAUniformMaxwellianGivesItsMoments)
 {
-    // no memory (tau_R = 0), no pull: the state is what it measured
-    auto d = make({.tauR = 0., .tauT = inf});
+    // no memory (tau_R = 0): the state is what it measured
+    auto d = make({.tauR = 0.});
     Arrays arrays{particleBox};
     Moments moments{layout};
     loadMaxwellianInBox(arrays.domain, layout.AMRBox(), density, velocity, vth, 2000, 11,
@@ -251,7 +296,7 @@ TEST_F(DaughtonFace2D, theFitOfAUniformMaxwellianGivesItsMoments)
 
 TEST_F(DaughtonFace2D, theFitOnTheUpperFaceUsesTheNodesInsideItToo)
 {
-    auto d = make({.tauR = 0., .tauT = inf});
+    auto d = make({.tauR = 0.});
     Arrays arrays{particleBox};
     Moments moments{layout};
     loadMaxwellianInBox(arrays.domain, layout.AMRBox(), density, velocity, vth, 2000, 13,
@@ -262,67 +307,74 @@ TEST_F(DaughtonFace2D, theFitOnTheUpperFaceUsesTheNodesInsideItToo)
     EXPECT_NEAR(velocity[0], m.U[0], 0.05);
 }
 
-TEST_F(DaughtonFace2D, aNodeStartsFromTheTargetAndRelaxesWithMemoryTauR)
+TEST_F(DaughtonFace2D, theFirstFitSetsTheStateThenItRelaxesWithMemoryTauR)
 {
-    // empty domain, no pull: one fit moves the state the fraction R from the target to 0
-    DaughtonOptions const options{.tauR = 3., .tauT = inf};
+    // first fit: the state is what it measured (empty domain: 0). Second fit, with plasma: the
+    // state moves the fraction R toward the new measure
+    DaughtonOptions const options{.tauR = 0.3};
     auto d = make(options);
     Arrays arrays{particleBox};
     Moments moments{layout};
-    EXPECT_DOUBLE_EQ(density, d.nodeState({0, 4}).s0); // never fitted: the target
+    EXPECT_DOUBLE_EQ(0., d.nodeState({0, 4}).s0); // never fitted: empty
 
     apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1.);
-    double const R = 1. - std::exp(-dt / (options.tauR * dx / vth[0])); // tau in dx / vth
-    EXPECT_NEAR((1. - R) * density, d.nodeState({0, 4}).s0, 1e-12);
+    EXPECT_NEAR(0., d.nodeState({0, 4}).s0, 1e-12); // the first measure
+
+    loadMaxwellianInBox(arrays.domain, layout.AMRBox(), density, velocity, vth, 2000, 3,
+                        fnv1a64("protons"), 0);
+    arrays.stock.clear();
+    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1. + dt);
+    double const R = 1. - std::exp(-dt / options.tauR); // tau_R in PHARE time
+    EXPECT_NEAR(R * density, d.nodeState({0, 4}).s0, 0.05 * R * density);
 }
 
-TEST_F(DaughtonFace2D, thePullMovesTheStateTowardTheTarget)
+TEST_F(DaughtonFace2D, aNodeMetLaterStartsFromWhatItMeasures)
 {
-    // tau_R = 0: the state is the measure (0), then pulled the fraction P toward the target
-    DaughtonOptions const options{.tauR = 0., .tauT = 5.};
+    // as after a regrid onto this rank: a node fitted for the first time at a later time takes
+    // its measure, whatever its memory
+    DaughtonOptions const options{.tauR = 0.3};
     auto d = make(options);
     Arrays arrays{particleBox};
     Moments moments{layout};
-    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1.);
-    double const P = 1. - std::exp(-dt / (options.tauT * dx / vth[0]));
-    EXPECT_NEAR(P * density, d.nodeState({0, 4}).s0, 1e-12);
-    EXPECT_NEAR(P * density * velocity[0], d.nodeState({0, 4}).s1[0], 1e-12);
+    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1.); // x-lower nodes: 0
+    loadMaxwellianInBox(arrays.domain, layout.AMRBox(), density, velocity, vth, 2000, 9,
+                        fnv1a64("protons"), 0);
+    arrays.stock.clear();
+    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1. + dt, dt,
+          BoundaryLocation::XUpper); // x-upper nodes, met later
+    EXPECT_NEAR(0., d.nodeState({0, 4}).s0, 1e-12);
+    EXPECT_NEAR(density, d.nodeState({static_cast<int>(nCellsX2D), 4}).s0, 0.05 * density);
 }
 
 TEST_F(DaughtonFace2D, aNodeIsFittedOncePerTime)
 {
-    // two patches of this rank share a node: the second one at the same time does nothing.
-    // Empty domain, memory tau_R, no pull: each fit multiplies the state by (1 - R)
-    DaughtonOptions const options{.tauR = 3., .tauT = inf};
+    // two patches of this rank share a node: the second one at the same time does nothing
+    DaughtonOptions const options{.tauR = 0.3};
     auto d = make(options);
     Arrays arrays{particleBox};
     Moments moments{layout};
-    double const R = 1. - std::exp(-dt / (options.tauR * dx / vth[0]));
-    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1.);
-    EXPECT_NEAR((1. - R) * density, d.nodeState({0, 4}).s0, 1e-12);
-    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1.);
-    EXPECT_NEAR((1. - R) * density, d.nodeState({0, 4}).s0, 1e-12);
+    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1.); // first measure: 0
+    loadMaxwellianInBox(arrays.domain, layout.AMRBox(), density, velocity, vth, 2000, 5,
+                        fnv1a64("protons"), 0);
+    arrays.stock.clear();
+    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1.); // same time: no update
+    EXPECT_NEAR(0., d.nodeState({0, 4}).s0, 1e-12);
+    arrays.stock.clear();
     apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1. + dt);
-    EXPECT_NEAR((1. - R) * (1. - R) * density, d.nodeState({0, 4}).s0, 1e-12);
+    double const R = 1. - std::exp(-dt / options.tauR);
+    EXPECT_NEAR(R * density, d.nodeState({0, 4}).s0, 0.05 * R * density);
 }
 
 TEST_F(DaughtonFace2D, leaversDoesNotFit)
 {
     // the fit is at StepStart, after the exchange; Leavers only hands the strays over
-    auto d = make({.tauR = 0., .tauT = inf});
+    auto d = make({.tauR = 0.});
     Arrays arrays{particleBox};
     Moments moments{layout};
+    loadMaxwellianInBox(arrays.domain, layout.AMRBox(), density, velocity, vth, 200, 4,
+                        fnv1a64("protons"), 0);
     apply(d, ParticleBoundaryStage::Leavers, arrays, moments, 1.);
-    EXPECT_DOUBLE_EQ(density, d.nodeState({0, 4}).s0); // still the target
-}
-
-TEST_F(DaughtonFace2D, frozenDoesNotFit)
-{
-    auto d = make({.frozen = true});
-    Arrays arrays{particleBox};
-    Moments moments{layout};
-    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1.);
-    EXPECT_DOUBLE_EQ(density, d.nodeState({0, 4}).s0);
+    EXPECT_DOUBLE_EQ(0., d.nodeState({0, 4}).s0); // still never fitted
 }
 
 
@@ -332,7 +384,7 @@ TEST_F(DaughtonFace2D, theGhostLayerDepositsTheFitDensityInFrontOfTheOwnCells)
 {
     // ppc particles of weight n / ppc per ghost cell: the deposit adds n per ghost cell (the
     // order-1 weights of a particle add up to 1), over the own cells only
-    auto d = make({.frozen = true}, 1000);
+    auto d = held(1000);
     Arrays arrays{particleBox};
     Moments moments{layout};
     apply(d, ParticleBoundaryStage::Moments, arrays, moments, 0.);
@@ -350,7 +402,7 @@ TEST_F(DaughtonFace2D, theGhostLayerDepositsTheFitDensityInFrontOfTheOwnCells)
 
 TEST_F(DaughtonFace2D, predictedMomentsDepositsWhatMomentsDeposits)
 {
-    auto d = make({.frozen = true});
+    auto d = held();
     Arrays arrays{particleBox};
     Moments m1{layout}, m2{layout};
     apply(d, ParticleBoundaryStage::PredictedMoments, arrays, m1, 0.3);
@@ -362,19 +414,17 @@ TEST_F(DaughtonFace2D, predictedMomentsDepositsWhatMomentsDeposits)
 
 // ---------------------------------------------------------------- what the user gives
 
-TEST_F(DaughtonFace2D, refusesAStateWithoutMeaning)
+TEST_F(DaughtonFace2D, refusesOptionsWithoutMeaning)
 {
-    auto const build = [&](double n, std::array<double, 3> v, std::array<double, 3> t,
-                           DaughtonOptions o, std::uint32_t p) {
-        return DaughtonT{n, v, t, ParticleBoundaryInfo{"protons", p, 1}, o};
+    auto const build = [&](DaughtonOptions o, std::uint32_t p) {
+        return DaughtonT{ParticleBoundaryInfo{"protons", p, 1}, o};
     };
-    EXPECT_THROW(build(0., velocity, vth, {}, ppc), std::runtime_error);
-    EXPECT_THROW(build(density, velocity, {1., 0., 1.}, {}, ppc), std::runtime_error); // cold
-    EXPECT_THROW(build(density, {NAN, 0., 0.}, vth, {}, ppc), std::runtime_error);
-    EXPECT_THROW(build(density, velocity, vth, {.tauR = -1.}, ppc), std::runtime_error);
-    EXPECT_THROW(build(density, velocity, vth, {.tauT = 0.}, ppc), std::runtime_error);
-    EXPECT_THROW(build(density, velocity, vth, {}, 0), std::runtime_error);
-    EXPECT_NO_THROW(build(density, velocity, vth, {.tauT = inf}, ppc)); // no pull
+    EXPECT_THROW(build({.tauR = -1.}, ppc), std::runtime_error);
+    EXPECT_THROW(build({.tauR = NAN}, ppc), std::runtime_error);
+    EXPECT_THROW(build({}, 0), std::runtime_error);
+    EXPECT_NO_THROW(build({.tauR = 0.}, ppc));  // no time filter
+    EXPECT_NO_THROW(build({.tauR = inf}, ppc)); // held (tests)
+    EXPECT_DOUBLE_EQ(1., make({}).options().tauR); // default: 1 / Omega_ci
 }
 
 
@@ -416,12 +466,14 @@ TEST_F(DaughtonFace2D, depositSumsPutsEachParticleOnItsFourNodesWithTheOrder1Hat
     EXPECT_DOUBLE_EQ(0.5, total); // the hat weights add up to 1
 }
 
-TEST_F(DaughtonFace2D, theFitFromTheSumFieldsIsTheFitFromTheParticlesOnAPhysicalFace)
+TEST_F(DaughtonFace2D, theFitFromTheSumFieldsAgreesWithTheFitFromTheParticlesOnAPhysicalFace)
 {
     // no neighbour along the face (the ghost box stops at the patch): the end nodes are half
-    // covered in both paths (doubled), and box9 clamps there: the same numbers
+    // covered in both paths (doubled), and box9 clamps there. The sum fields get the ghost layer
+    // at Moments (drawn from the start-up fit) where the particle path doubles the face node's
+    // inner half: the same plasma, up to the noise of the draws
     Box<int, 2> const noOverhang{{-1, 0}, {-1, static_cast<int>(nCellsY2D) - 1}};
-    DaughtonOptions const options{.tauR = 0., .tauT = inf};
+    DaughtonOptions const options{.tauR = 0.};
     auto fromParticles = make(options);
     auto fromFields    = make(options);
 
@@ -437,14 +489,18 @@ TEST_F(DaughtonFace2D, theFitFromTheSumFieldsIsTheFitFromTheParticlesOnAPhysical
     data_type d2{a2.domain, a2.patchGhost, a2.stock, *(&m.rho), m.F, f.ptrs};
     fromParticles.apply(ParticleBoundaryStage::StepStart, d1, BoundaryLocation::XLower, noOverhang,
                         layout, 1., dt);
+    fromFields.apply(ParticleBoundaryStage::Moments, d2, BoundaryLocation::XLower, noOverhang,
+                     layout, 1., dt);
     fromFields.apply(ParticleBoundaryStage::StepStart, d2, BoundaryLocation::XLower, noOverhang,
                      layout, 1., dt);
     for (int j = 0; j <= static_cast<int>(nCellsY2D); ++j)
     {
-        auto const p = fromParticles.nodeState({0, j}), q = fromFields.nodeState({0, j});
-        EXPECT_NEAR(p.s0, q.s0, 1e-12) << "node " << j;
-        EXPECT_NEAR(p.s1[0], q.s1[0], 1e-12) << "node " << j;
-        EXPECT_NEAR(p.s2[daughton::pairIndex(1, 1)], q.s2[daughton::pairIndex(1, 1)], 1e-12)
+        auto const p = daughton::toMoments(fromParticles.nodeState({0, j}));
+        auto const q = daughton::toMoments(fromFields.nodeState({0, j}));
+        EXPECT_NEAR(p.n, q.n, 0.06 * density) << "node " << j;
+        EXPECT_NEAR(p.U[0], q.U[0], 0.06) << "node " << j;
+        EXPECT_NEAR(p.P[daughton::pairIndex(1, 1)] / p.n, q.P[daughton::pairIndex(1, 1)] / q.n,
+                    0.08 * vth[1] * vth[1])
             << "node " << j;
     }
 }
@@ -454,7 +510,7 @@ TEST_F(DaughtonFace2D, withANeighbourTheFieldsAreTrustedAtTheEndNodes)
     // ghost box reaching beyond the patch along the face: a neighbour (or a periodic image) is
     // there, and the border sums completed the end node. Here only this patch deposited: the end
     // node holds half the plasma, and the fit takes it as it is (no doubling)
-    DaughtonOptions const options{.tauR = 0., .tauT = inf};
+    DaughtonOptions const options{.tauR = 0.};
     auto d = make(options);
     Arrays a{particleBox};
     Moments m{layout};
@@ -463,6 +519,8 @@ TEST_F(DaughtonFace2D, withANeighbourTheFieldsAreTrustedAtTheEndNodes)
     SumFields f{layout};
     daughton::depositSums(a.domain, f.ptrs, layout, [](auto const&) { return true; });
     data_type data{a.domain, a.patchGhost, a.stock, *(&m.rho), m.F, f.ptrs};
+    d.apply(ParticleBoundaryStage::Moments, data, BoundaryLocation::XLower, lowerGhostBox, layout,
+            1., dt); // start-up: state from the particles, ghost layer into the sums
     d.apply(ParticleBoundaryStage::StepStart, data, BoundaryLocation::XLower, lowerGhostBox, layout,
             1., dt);
     EXPECT_NEAR(density, d.nodeState({0, 4}).s0, 0.05 * density);  // inside: complete
@@ -471,15 +529,115 @@ TEST_F(DaughtonFace2D, withANeighbourTheFieldsAreTrustedAtTheEndNodes)
 }
 
 
+// ---------------------------------------------------------------- decision B (2026-12-02)
+
+TEST_F(DaughtonFace2D, theFitReadsTheFaceNodeAndTheNextOne)
+{
+    // plasma in the first cell column only: the face node sees it with the inner half of its hat
+    // (1/2 n, doubled: n) and node 1 with the other half (1/2 n): 3/4 n + 1/4 n/2 = 0.875 n. The
+    // fit on nodes 1 and 2 (before decision B) gave 3/4 n/2 = 0.375 n
+    auto d = make({.tauR = 0.});
+    Arrays arrays{particleBox};
+    Moments moments{layout};
+    Box<int, 2> const firstColumn{{0, 0}, {0, static_cast<int>(nCellsY2D) - 1}};
+    loadMaxwellianInBox(arrays.domain, firstColumn, density, velocity, vth, 4000, 21,
+                        fnv1a64("protons"), 0);
+    apply(d, ParticleBoundaryStage::StepStart, arrays, moments, 1.);
+    EXPECT_NEAR(0.875 * density, d.nodeState({0, 4}).s0, 0.03 * density);
+}
+
+TEST_F(DaughtonFace2D, theGhostLayerGoesIntoTheSumsAtMomentsOnly)
+{
+    // the held state, an empty domain: the ghost layer (cell -1) gives the outer half of the face
+    // node's hat, 1/2 n, and nothing at node 1; PredictedMoments does not touch the sums (they are
+    // zeroed and filled at Moments only)
+    auto d = held(1000);
+    Arrays a{particleBox};
+    Moments m{layout};
+    SumFields f{layout};
+    data_type data{a.domain, a.patchGhost, a.stock, *(&m.rho), m.F, f.ptrs};
+    d.apply(ParticleBoundaryStage::PredictedMoments, data, BoundaryLocation::XLower, lowerGhostBox,
+            layout, 0.5, dt);
+    EXPECT_EQ(0., daughton::readSums(f.ptrs, layout, {0, 4}).s0);
+    d.apply(ParticleBoundaryStage::Moments, data, BoundaryLocation::XLower, lowerGhostBox, layout,
+            0.5, dt);
+    EXPECT_NEAR(0.5 * density, daughton::readSums(f.ptrs, layout, {0, 4}).s0, 0.05 * density);
+    EXPECT_NEAR(0.5 * density * velocity[0], daughton::readSums(f.ptrs, layout, {0, 4}).s1[0],
+                0.05 * density);
+    EXPECT_EQ(0., daughton::readSums(f.ptrs, layout, {1, 4}).s0);
+}
+
+TEST_F(DaughtonFace2D, aUniformPlasmaStaysUniformWithTheGhostLayerInTheFaceNode)
+{
+    // as a run: start-up Moments (fit from the particles, ghost layer into the sums), then each
+    // step a StepStart fit from the sums and a Moments. The face node is full every time (without
+    // the ghost layer the fit would give 3/4 1/2 + 1/4 = 0.625 of the density)
+    auto d = make({.tauR = 0.});
+    Arrays a{particleBox};
+    Moments m{layout};
+    SumFields f{layout};
+    loadMaxwellianInBox(a.domain, layout.AMRBox(), density, velocity, vth, 1000, 17,
+                        fnv1a64("protons"), 0);
+    data_type data{a.domain, a.patchGhost, a.stock, *(&m.rho), m.F, f.ptrs};
+
+    for (int k = 0; k < 2; ++k)
+    {
+        double const t = 1. + k * dt;
+        for (auto& g : f.grids)
+            g.zero();
+        daughton::depositSums(a.domain, f.ptrs, layout, [](auto const&) { return true; });
+        d.apply(ParticleBoundaryStage::Moments, data, BoundaryLocation::XLower, lowerGhostBox,
+                layout, t, dt);
+        a.stock.clear();
+        d.apply(ParticleBoundaryStage::StepStart, data, BoundaryLocation::XLower, lowerGhostBox,
+                layout, t, dt);
+        EXPECT_NEAR(density, d.nodeState({0, 4}).s0, 0.05 * density) << "step " << k;
+        EXPECT_NEAR(velocity[0], daughton::toMoments(d.nodeState({0, 4})).U[0], 0.05)
+            << "step " << k;
+    }
+}
+
+TEST_F(DaughtonFace2D, theStartUpMomentsFitsTheFaceFromTheParticlesBeforeTheGhostLayer)
+{
+    // no fit yet: Moments first gives the face nodes the state of the domain particles, so the
+    // ghost layer completes the face node (n per ghost cell, as for a held state)
+    auto d = make({}, 1000);
+    Arrays a{particleBox};
+    Moments m{layout};
+    loadMaxwellianInBox(a.domain, layout.AMRBox(), density, velocity, vth, 1000, 23,
+                        fnv1a64("protons"), 0);
+    apply(d, ParticleBoundaryStage::Moments, a, m, 0.);
+    EXPECT_NEAR(density, d.nodeState({0, 4}).s0, 0.05 * density);
+    double rho = 0.;
+    for (std::size_t i = 0; i < m.rho.size(); ++i)
+        rho += m.rho.data()[i];
+    EXPECT_NEAR(density * nCellsY2D, rho, 0.05 * density * nCellsY2D);
+}
+
+TEST_F(DaughtonFace2D, momentsKeepsAnExistingState)
+{
+    // a face node with a state is not refitted at Moments (only StepStart fits)
+    auto d = held();
+    Arrays a{particleBox};
+    Moments m{layout};
+    loadMaxwellianInBox(a.domain, layout.AMRBox(), 3. * density, velocity, vth, 200, 29,
+                        fnv1a64("protons"), 0);
+    apply(d, ParticleBoundaryStage::Moments, a, m, 0.);
+    EXPECT_DOUBLE_EQ(density, d.nodeState({0, 4}).s0);
+}
+
+
 // ---------------------------------------------------------------- 1D
 
-TEST(DaughtonFace1D, frozenInjectsTheExactFluxOverManySteps)
+TEST(DaughtonFace1D, aHeldStateInjectsTheExactFluxOverManySteps)
 {
     using DaughtonT = ParticleBoundaryConditionDaughton<ParticleArray<1>, Field1D, GridLayout1D>;
     double const n = 1., dx = 0.2, dt = 0.02;
     std::array<double, 3> const V{-0.2, 0., 0.}, vth{0.7, 0.7, 0.7};
     std::uint32_t const ppc = 50;
-    DaughtonT d{n, V, vth, ParticleBoundaryInfo{"protons", ppc, 3}, {.frozen = true}};
+    DaughtonT d{ParticleBoundaryInfo{"protons", ppc, 3},
+                {.tauR = std::numeric_limits<double>::infinity()}};
+    d.setNodeState({0}, daughton::maxwellianSums(n, V, vth));
 
     GridLayout1D layout{{dx}, {nCells}, {0.0}};
     ParticleArray<1> domain{grow(layout.AMRBox(), 2)}, patchGhost{grow(layout.AMRBox(), 2)},
