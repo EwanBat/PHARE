@@ -207,6 +207,7 @@ struct Patch
             , chargeDensity{name + "_chargeDensity", HybridQuantity::Scalar::rho,
                             layout.allocSize(HybridQuantity::Scalar::rho), 0.}
             , flux{name + "_flux", layout, HybridQuantity::Vector::V}
+            , fluxE{name + "_fluxE", layout, HybridQuantity::Vector::J}
             , popM{name + "_momentumTensor", layout, HybridQuantity::Tensor::M}
             , domain{grow(box, mapMargin)}
             , patchGhost{grow(box, mapMargin)}
@@ -217,7 +218,8 @@ struct Patch
         {
         }
         typename S::Grid density, chargeDensity;
-        UsableVecField<dim> flux;
+        UsableVecField<dim> flux;  //!< moment nodes: outputs only since #1610
+        UsableVecField<dim> fluxE; //!< E nodes: what the updater and the conditions deposit
         UsableTensorField<dim> popM;
         typename S::ParticleArray domain, patchGhost, levelGhost, levelGhostOld, levelGhostNew;
         ParticlesPack<typename S::ParticleArray> pack;
@@ -229,7 +231,7 @@ struct Patch
     UsableVecField<dim> E, B;
     typename S::Electromag em{"EM"};
     typename S::Grid ionChargeDensity, ionMassDensity;
-    UsableVecField<dim> Vi, chargeFlux;
+    UsableVecField<dim> Vi, chargeFlux, chargeFluxE;
     UsableTensorField<dim> M;
     std::vector<std::unique_ptr<Pop>> pops;
     typename S::Ions ions;
@@ -266,6 +268,7 @@ struct Patch
                          layout.allocSize(HybridQuantity::Scalar::rho), 0.}
         , Vi{"bulkVel", layout, HybridQuantity::Vector::V}
         , chargeFlux{"chargeFlux", layout, HybridQuantity::Vector::V}
+        , chargeFluxE{"chargeFluxE", layout, HybridQuantity::Vector::J}
         , M{"momentumTensor", layout, HybridQuantity::Tensor::M}
         , ions{dict["ions"]}
         , boxing{layout, nonLevelGhostBoxes(box, neighbours), {}, true} // root level
@@ -273,9 +276,10 @@ struct Patch
         E.set_on(em.E);
         B.set_on(em.B);
 
-        auto const& [V, m, cd, md, cf] = ions.getCompileTimeResourcesViewList();
+        auto const& [V, m, cd, md, cf, cfE] = ions.getCompileTimeResourcesViewList();
         Vi.set_on(V);
         chargeFlux.set_on(cf);
+        chargeFluxE.set_on(cfE);
         M.set_on(m);
         cd.setBuffer(&ionChargeDensity);
         md.setBuffer(&ionMassDensity);
@@ -285,11 +289,13 @@ struct Patch
         {
             pops.push_back(std::make_unique<Pop>(popViews[i].name(), layout, box));
             auto& P                                = *pops.back();
-            auto const& [F, popm, d, c, particles] = popViews[i].getCompileTimeResourcesViewList();
+            auto const& [F, popm, d, c, particles, FE]
+                = popViews[i].getCompileTimeResourcesViewList();
             d.setBuffer(&P.density);
             c.setBuffer(&P.chargeDensity);
             P.popM.set_on(popm);
             P.flux.set_on(F);
+            P.fluxE.set_on(FE);
             particles.setBuffer(&P.pack);
         }
     }
@@ -342,7 +348,7 @@ struct World
         {
             auto& P = *patch.pops[r.pop];
             typename S::Condition_t::data_type data{P.domain, P.patchGhost, P.levelGhost,
-                                                    *P.density, P.flux};
+                                                    *P.density, P.fluxE};
             r.condition->apply(stage, data, r.location, r.ghostBox, patch.layout, time);
         }
     }

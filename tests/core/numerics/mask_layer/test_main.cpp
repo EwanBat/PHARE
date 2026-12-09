@@ -257,7 +257,7 @@ void uniformMoments(Layout_t<1> const& layout, Ions1D& ions)
                               [&](auto const&... ijk) { pop.particleDensity()(ijk...) = nIons; });
         for (auto const c : {Component::X, Component::Y, Component::Z})
         {
-            auto& Fc = pop.flux()(c);
+            auto& Fc = pop.fluxE()(c);
             layout.evalOnGhostBox(Fc, [&](auto const&... ijk) {
                 Fc(ijk...) = nIons * Vions[static_cast<std::size_t>(c)];
             });
@@ -313,6 +313,48 @@ TEST(MaskLayer, theIonsOfTheWindPopulationAreMaskedInTheLayerOnly)
         }
 }
 
+TEST(MaskLayer, theIonMaskReadsEachMomentOnItsOwnNodes)
+{
+    // F_c = n (a_c + b_c x) on the nodes of fluxE(c) (F_x dual in x, F_y and F_z primal), n
+    // uniform: linear interpolation gives V(x) = a + b x exactly at any particle position, so a
+    // half-cell error in the centering would show. Particles off the cell centre, in the layer.
+    auto const layout = makeLayout<1>();
+    Ions1D ions{layout, "protons"};
+    std::array<double, 3> const a{0.7, -0.1, 0.4}, b{0.9, 0.5, -0.3};
+    for (auto& pop : ions)
+    {
+        layout.evalOnGhostBox(pop.particleDensity(),
+                              [&](auto const&... ijk) { pop.particleDensity()(ijk...) = nIons; });
+        for (auto const c : {Component::X, Component::Y, Component::Z})
+        {
+            auto& Fc     = pop.fluxE()(c);
+            auto const i = static_cast<std::size_t>(c);
+            layout.evalOnGhostBox(Fc, [&](auto const&... ijk) {
+                auto const x = layout.fieldNodeCoordinates(
+                    Fc, layout.localToAMR(Point{ijk...}.as_signed()))[0];
+                Fc(ijk...) = nIons * (a[i] + b[i] * x);
+            });
+        }
+        for (double const delta : {0.1, 0.35, 0.65, 0.9})
+            pop.domainParticles().push_back(Particle<1>{0.5, {3}, {delta}, {1.2, 0.1, -0.2}});
+    }
+    MaskLayers const masks{{lowerXWithWind("protons")}};
+    masks.maskIons(layout, ions);
+
+    auto const& layer = masks.layers[0];
+    for (auto const& pop : ions)
+        for (auto const& p : pop.domainParticles())
+        {
+            double const x = (p.iCell[0] + p.delta[0]) * 0.1;
+            double const F = layer.factor(x);
+            ASSERT_LT(F, 1.0);
+            std::array<double, 3> const v0{1.2, 0.1, -0.2};
+            for (std::size_t c = 0; c < 3; ++c)
+                EXPECT_NEAR(v0[c] - (1. - F) * (a[c] + b[c] * x - V0wind[c]), p.v[c], 1e-13)
+                    << "x " << x << " component " << c;
+        }
+}
+
 TEST(MaskLayer, theIonMaskLeavesTheWindAlone)
 {
     // n = n0 and V = V0: nothing to damp, the particles are unchanged (thermal spread kept)
@@ -324,7 +366,7 @@ TEST(MaskLayer, theIonMaskLeavesTheWindAlone)
                               [&](auto const&... ijk) { pop.particleDensity()(ijk...) = 1.0; });
         for (auto const c : {Component::X, Component::Y, Component::Z})
         {
-            auto& Fc = pop.flux()(c);
+            auto& Fc = pop.fluxE()(c);
             layout.evalOnGhostBox(
                 Fc, [&](auto const&... ijk) { Fc(ijk...) = V0wind[static_cast<std::size_t>(c)]; });
         }

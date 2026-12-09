@@ -194,8 +194,8 @@ struct MaskLayers
      *
      *      v <- v - (1 - F) (V - V0)          w <- w (n0 + F (n - n0)) / n
      *
-     *  with n = particle density and V = flux / n of its population at the particle (linear
-     *  interpolation of the primal moments), n0, V0 the wind of the face: the bulk departure
+     *  with n = particle density and V = fluxE / n of its population at the particle (linear
+     *  interpolation, each moment on its own nodes), n0, V0 the wind of the face: the bulk departure
      *  from the wind is damped by F, the thermal spread is kept. Called before the final push of
      *  a step, which then deposits moments that agree with the masked particles. */
     template<typename GridLayout, typename Ions>
@@ -205,14 +205,40 @@ struct MaskLayers
         auto const box           = layout.AMRBox();
         auto const dl            = layout.meshSize();
 
-        // local index of the primal node at the lower corner of an AMR cell
-        std::array<int, dimension> nodeShift;
+        // local index of the primal node at the lower corner of an AMR cell, and of the dual
+        // node at its centre
+        std::array<int, dimension> primalShift, dualShift;
         for (std::size_t k = 0; k < dimension; ++k)
-            nodeShift[k] = static_cast<int>(layout.physicalStartIndex(QtyCentering::primal,
-                                                                      static_cast<Direction>(k)))
+        {
+            auto const dir = static_cast<Direction>(k);
+            primalShift[k] = static_cast<int>(layout.physicalStartIndex(QtyCentering::primal, dir))
+                             - box.lower[k];
+            dualShift[k] = static_cast<int>(layout.physicalStartIndex(QtyCentering::dual, dir))
                            - box.lower[k];
+        }
 
+        // linear interpolation of a field at the particle, following the field's centering:
+        // a primal direction uses the two nodes at the cell's ends, a dual one the two cell
+        // centres around the particle
         auto atParticle = [&](auto const& f, auto const& particle) {
+            auto const centering = layout.centering(f);
+            std::array<int, dimension> base;
+            std::array<double, dimension> frac;
+            for (std::size_t k = 0; k < dimension; ++k)
+            {
+                if (centering[k] == QtyCentering::primal)
+                {
+                    base[k] = particle.iCell[k] + primalShift[k];
+                    frac[k] = particle.delta[k];
+                }
+                else
+                {
+                    double const s = particle.delta[k] - 0.5;
+                    int const left = s < 0. ? -1 : 0;
+                    base[k]        = particle.iCell[k] + dualShift[k] + left;
+                    frac[k]        = s - left;
+                }
+            }
             double out = 0.;
             for (std::uint32_t corner = 0; corner < (1u << dimension); ++corner)
             {
@@ -221,8 +247,8 @@ struct MaskLayers
                 for (std::size_t k = 0; k < dimension; ++k)
                 {
                     bool const up = (corner >> k) & 1u;
-                    idx[k] = static_cast<std::uint32_t>(particle.iCell[k] + nodeShift[k] + up);
-                    w *= up ? particle.delta[k] : 1. - particle.delta[k];
+                    idx[k]        = static_cast<std::uint32_t>(base[k] + up);
+                    w *= up ? frac[k] : 1. - frac[k];
                 }
                 out += w * f(idx);
             }
@@ -249,9 +275,10 @@ struct MaskLayers
                     continue;
 
                 auto const& n  = pop.particleDensity();
-                auto const& Fx = pop.flux()(Component::X);
-                auto const& Fy = pop.flux()(Component::Y);
-                auto const& Fz = pop.flux()(Component::Z);
+                // the flux the time loop deposits (on the E nodes, #1610)
+                auto const& Fx = pop.fluxE()(Component::X);
+                auto const& Fy = pop.fluxE()(Component::Y);
+                auto const& Fz = pop.fluxE()(Component::Z);
 
                 for (auto& particle : pop.domainParticles())
                 {

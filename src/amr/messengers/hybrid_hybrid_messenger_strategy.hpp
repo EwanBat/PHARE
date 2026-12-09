@@ -991,7 +991,7 @@ namespace amr
          * @brief Create one ParticleBoundaryPatchStrategy per ion population.
          *
          * HybridModel fills info->patchGhostParticles (population names), info->sumBorderFields
-         * (their particle densities) and info->ghostFlux (their fluxes) in the same population
+         * (their particle densities) and info->ghostFluxE (their E-node fluxes) in the same population
          * order, so index i of the three lists is the same population.
          *
          * @param info the messenger info given by the model.
@@ -1000,7 +1000,7 @@ namespace amr
         {
             auto const& popNames = info->patchGhostParticles;
             if (info->sumBorderFields.size() != popNames.size()
-                or info->ghostFlux.size() != popNames.size())
+                or info->ghostFluxE.size() != popNames.size())
                 throw std::runtime_error("registerParticleBoundaryStrategies_: expected one "
                                          "density and one flux per population");
 
@@ -1009,7 +1009,7 @@ namespace amr
             for (std::size_t i = 0; i < popNames.size(); ++i)
             {
                 auto const [particlesId, densityId, fluxId] = resourcesManager_->getIDsList(
-                    popNames[i], info->sumBorderFields[i], info->ghostFlux[i]);
+                    popNames[i], info->sumBorderFields[i], info->ghostFluxE[i]);
 
                 auto strat = std::make_shared<ParticleBoundaryPatchStrategyT>(*boundaryManager_,
                                                                               popNames[i]);

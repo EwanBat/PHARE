@@ -159,7 +159,7 @@ public:
                 auto inFront      = kept->particles | std::views::filter([&](auto const& p) {
                                    return isIn(Point<int, Super::dimension>{p.iCell}, ownBox);
                                });
-                interpolator_(inFront, data.density, data.flux, gridLayout);
+                interpolator_.depositDensityAndFluxE(inFront, data.density, data.flux, gridLayout);
                 break;
             }
             case ParticleBoundaryStage::Refill:
@@ -183,7 +183,8 @@ public:
                 auto const ownBox = frontOfOwnCells(ghostBox, gridLayout.AMRBox());
                 toDeposit_.clear();
                 stock.export_particles(ownBox, toDeposit_, [](auto const& p) { return p; });
-                interpolator_(toDeposit_, data.density, data.flux, gridLayout);
+                interpolator_.depositDensityAndFluxE(toDeposit_, data.density, data.flux,
+                                                     gridLayout);
                 break;
             }
             case ParticleBoundaryStage::Leavers:
