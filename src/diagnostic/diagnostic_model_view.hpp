@@ -196,7 +196,8 @@ public:
     {
         this->model_.lazyMoments.fill(this->hierarchy_, this->model_.resourcesManager,
                                       this->model_.state.ions, lvl.getLevelNumber(),
-                                      {needed.flux, needed.momentumTensor});
+                                      {needed.flux, needed.momentumTensor},
+                                      *this->model_.boundaryManager);
     }
 
     NO_DISCARD auto getCompileTimeResourcesViewList()

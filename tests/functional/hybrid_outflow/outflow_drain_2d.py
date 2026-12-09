@@ -22,6 +22,11 @@ the face node completed by the outflow condition (divided by 1/2 at order 1).
 A particle kept beyond a face, sent back, or counted twice at a seam or between ranks shows in N;
 a face node not completed shows as n ~ 0.25 instead of ~0.5 at the face.
 
+The written bulk velocity is checked too: near a face only the particles moving out are left,
+F_x(d) = -n vth phi(d / (vth t)) outward, so V_x = F_x / n = -0.24 at the face (outward). The
+flux of the outputs is deposited when they are written (HybridLazyMoments): a face node the
+outflow condition does not complete there reads V_x about halved.
+
 Usage:  mpirun -n 4 python3 outflow_drain_2d.py
 """
 
@@ -48,6 +53,8 @@ FINAL_TIME = 2.0
 DUMP_DT = 0.4
 T_PROFILE = 1.0
 N_PROFILE_TOLERANCE = 0.05  # mean over the face of one node: 3200 particles, noise ~ 0.02
+V_PROFILE_TOLERANCE = 0.04  # V_x = F_x / n: noise ~ 0.02 near the face
+V_NODES = 4  # nodes checked from each face for V_x
 OUT = "phare_outputs/hybrid_outflow_drain_2d"
 
 
@@ -91,6 +98,7 @@ def setup():
     timestamps = np.unique(np.append(timestamps, T_PROFILE))
     ph.ParticleDiagnostics(quantity="domain", population_name="protons", write_timestamps=timestamps)
     ph.FluidDiagnostics(quantity="charge_density", write_timestamps=timestamps)
+    ph.FluidDiagnostics(quantity="bulkVelocity", write_timestamps=[T_PROFILE])
     return sim, timestamps
 
 
@@ -103,15 +111,27 @@ def expected_fraction(t, Lx):
     return float(np.trapezoid(2.0 * g * (1.0 - v * t / Lx), v))
 
 
-def expected_node(k, t):
-    """order-1 node k cells from a face, n(d) = Phi(d / (vth t)), divided by its inside part"""
-    from math import erf, sqrt
-
+def node_average(k, f):
+    """order-1 node k cells from a face reading the profile f(d) (d in cells), divided by its
+    inside part: what the node holds once the outflow condition completed it"""
     d = np.linspace(max(0.0, k - 1.0), k + 1.0, 20001)  # in cells
     hat = np.maximum(0.0, 1.0 - np.abs(d - k))
-    n = np.array([0.5 * (1.0 + erf(x * DL[0] / (VTH * t) / sqrt(2.0))) for x in d])
     inside = 0.5 if k == 0 else 1.0
-    return float(np.trapezoid(hat * n, d)) / inside
+    return float(np.trapezoid(hat * f(d), d)) / inside
+
+
+def expected_node(k, t):
+    """order-1 node k cells from a face, n(d) = Phi(d / (vth t))"""
+    from scipy.special import ndtr
+
+    return node_average(k, lambda d: ndtr(d * DL[0] / (VTH * t)))
+
+
+def expected_vx_out(k, t):
+    """outward V_x of node k from a face: F_x / n, F_x(d) = n vth phi(d / (vth t)) outward"""
+    z = lambda d: d * DL[0] / (VTH * t)  # noqa: E731
+    flux = node_average(k, lambda d: VTH * np.exp(-0.5 * z(d) ** 2) / np.sqrt(2.0 * np.pi))
+    return flux / expected_node(k, t)
 
 
 def check(run, timestamps):
@@ -150,6 +170,21 @@ def check(run, timestamps):
         f"[measured] P4 face nodes at t = {T_PROFILE}: n {n[0]:.3f} | {n[-1]:.3f} "
         f"(expected {expected_node(0, T_PROFILE):.3f}, a node left half empty would read about "
         f"{0.5 * expected_node(0, T_PROFILE):.3f})"
+    )
+
+    _, vx = profile_along(run.GetVi(T_PROFILE), "x", 0)
+    print(f"\n   node   V_x out x-lower   V_x out x-upper   expected   (t = {T_PROFILE})")
+    for k in range(V_NODES):
+        expected = expected_vx_out(k, T_PROFILE)
+        lo, up = -vx[k], vx[-1 - k]  # outward: -x at x-lower, +x at x-upper
+        print(f"   {k}      {lo:.3f}             {up:.3f}             {expected:.3f}")
+        for side, value in (("x-lower", lo), ("x-upper", up)):
+            if abs(value - expected) > V_PROFILE_TOLERANCE:
+                failures.append(f"{side} node {k}: outward V_x = {value}, expected {expected}")
+    print(
+        f"[measured] P4 face nodes at t = {T_PROFILE}: outward V_x {-vx[0]:.3f} | {vx[-1]:.3f} "
+        f"(expected {expected_vx_out(0, T_PROFILE):.3f}; an output flux not completed at the "
+        f"face would read about {0.5 * expected_vx_out(0, T_PROFILE):.3f})"
     )
     return failures
 

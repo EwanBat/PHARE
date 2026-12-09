@@ -5,8 +5,10 @@
 #include "core/numerics/interpolator/interpolator.hpp"
 #include "core/numerics/moments/moments.hpp"
 #include "core/numerics/moments/level_ghost_ownership.hpp"
+#include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
 #include "core/utilities/logic.hpp"
 
+#include "amr/data/particles/particle_boundary_patch_strategy.hpp"
 #include "amr/resources_manager/amr_utils.hpp"
 #include "mpi/mpi_utils.hpp"
 #include "amr/messengers/refiner.hpp"
@@ -42,6 +44,12 @@ namespace PHARE::amr
  * particles at that time. The bulk velocity divides by the mass density the time loop deposited at
  * that time, from the same particles.
  *
+ * On the root level, between the deposit and the border sums, the particle boundary condition of
+ * each physical face acts on F_s as in the time loop (the Moments stage, through
+ * ParticleBoundaryPatchStrategy): an outflow face completes its face nodes, an inflow face
+ * deposits its stock in front of the face. Without it the face nodes would hold only the inside
+ * part of their shape. The momentum tensor gets no face condition.
+ *
  * Results are kept per level and time: a second request at the same time on the same level object
  * does nothing. Filling a level is collective over the MPI ranks (the sum over patch overlaps).
  */
@@ -52,6 +60,7 @@ class HybridLazyMoments
     static constexpr auto interp_order = GridLayout::options.interp_order;
 
     using Field = Ions::field_type;
+    using Grid  = ResourcesManager::UserField_t::patch_data_type::grid_type;
 
     using FluxSum   = BorderSumRefiner<ResourcesManager, RefinerType::PatchVecFieldBorderSum>;
     using TensorSum = BorderSumRefiner<ResourcesManager, RefinerType::PatchTensorFieldBorderSum>;
@@ -81,8 +90,10 @@ public:
 
     // keyed on the ions' own time stamp: callers may not know the state time (the diagnostics
     // compute before the writer records the dump time)
+    // boundaryManager: the faces of the domain, whose particle conditions act on the root level
+    template<typename BoundaryManager>
     void fill(auto& hierarchy, std::shared_ptr<ResourcesManager> const& rmPtr, Ions& ions,
-              int const levelNumber, What const what)
+              int const levelNumber, What const what, BoundaryManager& boundaryManager)
     {
         auto& rm         = *rmPtr;
         auto const time  = synchronisedTime_(hierarchy, rm, ions);
@@ -95,6 +106,8 @@ public:
 
         declareSums_(rmPtr, ions);
         depositPopulations_(rm, *level, ions, ownershipOf_(hierarchy, levelNumber), todo);
+        if (todo.flux and levelNumber == 0)
+            applyFaceConditions_(rm, *level, ions, boundaryManager, time);
         sumBorders_(level, ions, time, todo);
         computeTotals_(rm, *level, ions, todo);
 
@@ -169,6 +182,25 @@ private:
         forEachDepositedRange_(pop, ghostOwnership, [&](auto&& particles) {
             interpolate_(particles, density_, pop.flux(), layout);
         });
+    }
+
+    // root level: the particle condition of each physical face acts on the deposited F_s (and the
+    // scratch density), before the border sums, as at the Moments stage of the time loop. The
+    // strategy is the time loop's, registered with the ids of the output fields
+    template<typename BoundaryManager>
+    void applyFaceConditions_(ResourcesManager& rm, auto& level, Ions& ions,
+                              BoundaryManager& boundaryManager, double const time)
+    {
+        using Faces = ParticleBoundaryPatchStrategy<GridLayout, Grid, BoundaryManager>;
+        for (auto const& pop : ions)
+        {
+            Faces faces{boundaryManager, pop.name()};
+            auto const [particlesId, densityId, fluxId]
+                = rm.getIDsList(pop.name(), density_.name(), pop.flux().name());
+            faces.registerIDs(particlesId, densityId, fluxId);
+            for (auto& patch : level)
+                faces.apply(*patch, core::ParticleBoundaryStage::Moments, time);
+        }
     }
 
     void depositMomentumTensor_(auto& pop, GridLayout const& layout,

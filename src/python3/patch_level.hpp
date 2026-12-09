@@ -353,7 +353,8 @@ private:
     void fillLazyFluxes_()
     {
         model_.lazyMoments.fill(hierarchy_, model_.resourcesManager, model_.state.ions,
-                                static_cast<int>(lvl_), {/*flux=*/true, /*momentumTensor=*/false});
+                                static_cast<int>(lvl_), {/*flux=*/true, /*momentumTensor=*/false},
+                                *model_.boundaryManager);
     }
 
     std::size_t lvl_;
