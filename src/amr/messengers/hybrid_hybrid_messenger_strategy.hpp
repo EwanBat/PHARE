@@ -469,13 +469,18 @@ namespace amr
          * beyond the level. Same-level ghosts are copied from the neighbour's domain, level ghosts
          * are refined from the coarser level in space and in time (between the old copies saved
          * by prepareStep and the current moments), like E and B. Domain nodes are not touched.
-         * Nothing to do on the root level: its ghosts are complete after the border sums.
+         * On the root level the ghosts between patches are complete after the border sums;
+         * beyond a physical face nothing is deposited, so the boundary conditions fill them
+         * (fillPhysicalOhmMomentGhosts_).
          */
         void fillIonMomentGhosts(IonsT& ions, level_t& level, double const fillTime) override
         {
             PHARE_LOG_SCOPE(1, "HybridHybridMessengerStrategy::fillIonMomentGhosts");
             if (level.getLevelNumber() == rootLevelNumber)
+            {
+                fillPhysicalOhmMomentGhosts_(ions, level);
                 return;
+            }
             fillIonMomentGhostsCheckingNaN_(ions, level, [&]() {
                 momentGhostsRefiners_.fill(level.getLevelNumber(), fillTime);
             });
@@ -487,7 +492,10 @@ namespace amr
             PHARE_LOG_SCOPE(1, "HybridHybridMessengerStrategy::fillIonMomentGhosts(transient)");
             auto const levelNumber = level.getLevelNumber();
             if (levelNumber == rootLevelNumber)
+            {
+                fillPhysicalOhmMomentGhosts_(ions, level);
                 return;
+            }
             fillIonMomentGhostsCheckingNaN_(ions, level, [&]() {
                 momentGhostsRefiners_.fillTransient(
                     hierarchy, hierarchy->getPatchLevel(levelNumber), fillTime);
@@ -1191,6 +1199,18 @@ namespace amr
             // refined level, and a missed ghost is a code bug, not a runtime condition, so release
             // builds pay neither the scan nor a global reduction. The throw is local.
             PHARE_DEBUG_DO(throwIfNaNLeftInOhmMoments_(ions, level);)
+        }
+
+        // root level: Ohm reads the total ion moments one node beyond the patch (#1610); beyond
+        // a physical face nothing is deposited, so the condition of each face fills them. The
+        // conditions are the same for every population at a face: the first strategy is asked.
+        void fillPhysicalOhmMomentGhosts_(IonsT& ions, level_t& level)
+        {
+            if (partBoundaryStrats_.empty())
+                return;
+            for (auto& patch : resourcesManager_->enumerate(level, ions))
+                partBoundaryStrats_.front()->fillOhmMomentGhosts(*patch, ions.chargeDensity(),
+                                                                 ions.chargeFluxE());
         }
 
         // the total ion moments Ohm reads beyond the patch

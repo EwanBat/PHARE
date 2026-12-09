@@ -282,6 +282,30 @@ public:
                        BoundaryLocation const location, Box<int, dimension> const& ghostBox,
                        GridLayoutT const& gridLayout, double const time)
         = 0;
+
+    /**
+     * @brief Fill the total ion moments that Ohm's law reads beyond the face.
+     *
+     * Ohm's ideal term reads the charge density and the charge flux on the E nodes (chargeFluxE)
+     * one node beyond the box E is computed on (upstream #1610): E_t on a face node averages
+     * two B nodes, one of them beyond the face. On a refined level the messenger fills these
+     * ghosts from the coarser level; on the root level nothing does, so at a physical face each
+     * condition fills them here. Called on the root level, once the moments of the step are
+     * complete (deposits, face conditions, border sums, totals). Default: nothing.
+     *
+     * @param chargeDensity total charge density of the ions on the patch.
+     * @param chargeFluxE total charge flux of the ions, on the E nodes.
+     * @param location the face that rules the box.
+     * @param ghostBox the box of ghost cells, in AMR indices.
+     * @param gridLayout the layout of the patch.
+     */
+    virtual void fillOhmMomentGhosts(FieldT& /*chargeDensity*/,
+                                     vector_field_type& /*chargeFluxE*/,
+                                     BoundaryLocation const /*location*/,
+                                     Box<int, dimension> const& /*ghostBox*/,
+                                     GridLayoutT const& /*gridLayout*/) const
+    {
+    }
 };
 
 } // namespace PHARE::core

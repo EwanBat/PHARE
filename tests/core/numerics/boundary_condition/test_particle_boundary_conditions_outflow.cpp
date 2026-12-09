@@ -19,6 +19,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 using namespace PHARE::core;
 
@@ -116,6 +117,21 @@ struct OutflowFaceNodes : testing::Test
             apply(BoundaryLocation::XLower, corner, stage); // master location: any
     }
 
+    // the Ohm-moment ghost fill of the four faces and the corners, on rhoE and FE
+    void fillOhmMomentGhostsAllFacesAndCorners()
+    {
+        auto const lo = domainBox.lower, up = domainBox.upper;
+        auto const fill = [&](BoundaryLocation const location, Box<int, 2> const& box) {
+            outflow.fillOhmMomentGhosts(*rhoE, FE, location, box, layout);
+        };
+        fill(BoundaryLocation::XLower, {{lo[0] - 1, lo[1] - 1}, {lo[0] - 1, up[1] + 1}});
+        fill(BoundaryLocation::XUpper, {{up[0] + 1, lo[1] - 1}, {up[0] + 1, up[1] + 1}});
+        fill(BoundaryLocation::YLower, {{lo[0] - 1, lo[1] - 1}, {up[0] + 1, lo[1] - 1}});
+        fill(BoundaryLocation::YUpper, {{lo[0] - 1, up[1] + 1}, {up[0] + 1, up[1] + 1}});
+        for (auto const& corner : cornerBoxes())
+            fill(BoundaryLocation::XLower, corner);
+    }
+
     std::array<Box<int, 2>, 4> cornerBoxes() const
     {
         auto const lo = domainBox.lower, up = domainBox.upper;
@@ -197,6 +213,70 @@ TYPED_TEST(OutflowFaceNodes, everyNodeOfTheFluxOnTheENodesReadsTheFluxAfterTheFo
     this->forEachPhysicalNode([&](auto i, auto j) {
         EXPECT_NEAR(density, this->rhoE(i, j), this->tol * density) << "node " << i << "," << j;
     });
+}
+
+
+// Ohm reads n and chargeFluxE one node beyond the patch (upstream #1610): after the four faces
+// mirror them, every node of the arrays, ghosts and corners included, reads the uniform plasma
+TYPED_TEST(OutflowFaceNodes, theOhmMomentGhostsReadTheUniformPlasmaAfterTheMirror)
+{
+    this->applyAllFacesAndCorners();
+    this->fillOhmMomentGhostsAllFacesAndCorners();
+
+    auto const checkAll = [&](auto const& field, double const expected, std::string const& name) {
+        auto const shape = field.shape();
+        for (std::uint32_t i = 0; i < shape[0]; ++i)
+            for (std::uint32_t j = 0; j < shape[1]; ++j)
+                EXPECT_NEAR(expected, field(i, j), this->tol * density)
+                    << name << " node " << i << "," << j;
+    };
+    checkAll(this->rhoE, density, "n");
+    for (std::size_t c = 0; c < 3; ++c)
+        checkAll(this->FE[c], density * bulkVel[c], "FE" + std::to_string(c));
+}
+
+
+// the mirror itself, on values that differ at every node: x-lower face only
+TYPED_TEST(OutflowFaceNodes, theMirrorCopiesNodeKInsideToNodeKOutside)
+{
+    auto& layout = this->layout;
+    auto fill    = [](auto& field) {
+        auto const shape = field.shape();
+        for (std::uint32_t i = 0; i < shape[0]; ++i)
+            for (std::uint32_t j = 0; j < shape[1]; ++j)
+                field(i, j) = 100. * i + j;
+    };
+    fill(this->rhoE);
+    for (std::size_t c = 0; c < 3; ++c)
+        fill(this->FE[c]);
+    auto const before = this->rhoE;
+    auto const beforeFx = this->FE[0];
+
+    auto const lo = this->domainBox.lower, up = this->domainBox.upper;
+    Box<int, 2> const xLowerFace{{lo[0] - 1, lo[1] - 1}, {lo[0] - 1, up[1] + 1}};
+    this->outflow.fillOhmMomentGhosts(*this->rhoE, this->FE, BoundaryLocation::XLower, xLowerFace,
+                                      layout);
+
+    auto const ny = this->rhoE.shape()[1];
+    // n, primal: node face - k = node face + k, the face node and the inside untouched
+    auto const face   = layout.physicalStartIndex(QtyCentering::primal, Direction::X);
+    auto const ghost0 = layout.ghostStartIndex(QtyCentering::primal, Direction::X);
+    for (std::uint32_t j = 0; j < ny; ++j)
+    {
+        for (std::uint32_t k = 1; k <= face - ghost0; ++k)
+            EXPECT_EQ(before(face + k, j), this->rhoE(face - k, j)) << "k " << k << " j " << j;
+        EXPECT_EQ(before(face, j), this->rhoE(face, j));
+    }
+    // F_x, dual along x: node face - 1/2 - k = node face + 1/2 + k
+    auto const first   = layout.physicalStartIndex(QtyCentering::dual, Direction::X);
+    auto const ghost0d = layout.ghostStartIndex(QtyCentering::dual, Direction::X);
+    for (std::uint32_t j = 0; j < this->FE[0].shape()[1]; ++j)
+        for (std::uint32_t k = 0; k < first - ghost0d; ++k)
+            EXPECT_EQ(beforeFx(first + k, j), this->FE[0](first - 1 - k, j))
+                << "k " << k << " j " << j;
+    // nothing changes beyond the other faces
+    auto const upper = layout.physicalEndIndex(QtyCentering::primal, Direction::X);
+    EXPECT_EQ(before(upper + 1, 3), this->rhoE(upper + 1, 3));
 }
 
 

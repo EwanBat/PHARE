@@ -3,6 +3,7 @@
 
 #include "core/boundary/boundary_defs.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
+#include "core/numerics/boundary_condition/ohm_moment_ghosts.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
 
 #include <array>
@@ -57,7 +58,8 @@ class ParticleBoundaryConditionOutflow
 {
 public:
     using Super     = IParticleBoundaryCondition<ParticleArrayT, FieldT, GridLayoutT>;
-    using data_type = Super::data_type;
+    using data_type         = Super::data_type;
+    using vector_field_type = Super::vector_field_type;
 
     static constexpr std::size_t dimension    = Super::dimension;
     static constexpr std::size_t interp_order = GridLayoutT::options.interp_order;
@@ -115,6 +117,15 @@ public:
         completeFaceNodes_(data.density, location, gridLayout);
         for (std::size_t c = 0; c < 3; ++c)
             completeFaceNodes_(data.flux[c], location, gridLayout);
+    }
+
+    /** @brief Mirror the charge density and the charge flux (E nodes) across the face, into the
+     *  ghost nodes Ohm's law reads (mirrorOhmMomentsAcrossFace, shared with the inflow face). */
+    void fillOhmMomentGhosts(FieldT& chargeDensity, vector_field_type& chargeFluxE,
+                             BoundaryLocation const location, Box<int, dimension> const& ghostBox,
+                             GridLayoutT const& gridLayout) const override
+    {
+        mirrorOhmMomentsAcrossFace(chargeDensity, chargeFluxE, location, ghostBox, gridLayout);
     }
 
     /** @brief True if @p ghostBox is beyond the patch in one direction only (a face box), false

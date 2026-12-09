@@ -92,6 +92,8 @@ namespace solver
             messenger.fillRootGhosts(model, level, time);
             keepOwnedParticles_(hierarchy, 0, level, model);
             depositMoments_(0, level, model, messenger, time);
+            // beyond a physical face, what Ohm reads: filled by the face conditions
+            fillIonMomentGhosts_(hierarchy, level, model, messenger, time);
             computeJ_(level, model, time);
             computeE_(level, model, messenger, time);
             messenger.prepareStep(model, level, time);
@@ -110,6 +112,8 @@ namespace solver
             auto& level = amr_types::getLevel(*hierarchy, 0);
             messenger.regrid(hierarchy, 0, oldLevel, model, time);
             keepOwnedParticles_(hierarchy, 0, level, model);
+            // the moved moments, beyond a physical face: filled by the face conditions
+            fillIonMomentGhosts_(hierarchy, level, model, messenger, time);
             computeJ_(level, model, time);
             messenger.prepareStep(model, level, time);
         }

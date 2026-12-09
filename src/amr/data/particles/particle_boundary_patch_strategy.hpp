@@ -115,6 +115,25 @@ public:
             });
     }
 
+    /**
+     * @brief Fill, beyond each physical face of @p patch, the total ion moments that Ohm's law
+     * reads one node beyond the patch (see IParticleBoundaryCondition::fillOhmMomentGhosts).
+     * Root level, once the moments of the step are complete.
+     */
+    template<typename Field, typename VecField>
+    void fillOhmMomentGhosts(SAMRAI::hier::Patch const& patch, Field& chargeDensity,
+                             VecField& chargeFluxE)
+    {
+        assertIDsSet_();
+        forEachPhysicalBoundaryBox<dimension>(
+            patch, ghostWidth_, boundaryManager_, [&](boundary_box_type const& boundaryBox) {
+                getCondition_(boundaryBox)
+                    ->fillOhmMomentGhosts(chargeDensity, chargeFluxE, boundaryBox.location,
+                                          boundaryBox.box,
+                                          field_data_type::getLayout(patch, densityId_));
+            });
+    }
+
 private:
     void assertIDsSet_() const
     {
