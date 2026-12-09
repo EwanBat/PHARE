@@ -665,14 +665,14 @@ TYPED_TEST(OhmTest, ThatTheLayerAddsEtaJNearTheFace)
     auto const set = [&](auto& f, double v) {
         layout.evalOnGhostBox(f, [&](auto const&... i) { f(i...) = v; });
     };
-    for (auto* vf : {&this->V, &this->B, &this->J, &this->pressureTerm})
+    for (auto* vf : {&this->Ge, &this->B, &this->J, &this->pressureTerm})
         for (auto const c : {Component::X, Component::Y, Component::Z})
             set((*vf)(c), 0.);
     set(this->J(Component::Z), 1.);
 
     double const eta = 0.01, etaMax = 0.4;
     Ohm_t{OhmInfo::FROM(layerDict(eta, 0., etaMax, 0.)),
-          layout}(this->n, this->V, this->pressureTerm, this->B, this->J, this->Enew);
+          layout}(this->n, this->Ge, this->pressureTerm, this->B, this->J, this->Enew);
 
     auto& Ez        = this->Enew(Component::Z);
     std::size_t hit = 0;
@@ -692,7 +692,7 @@ TYPED_TEST(OhmTest, ThatTheLayerAddsNuLaplacianJNearTheFace)
 {
     using Ohm_t  = TestFixture::Ohm_t;
     auto& layout = this->layout;
-    for (auto* vf : {&this->V, &this->B, &this->J, &this->pressureTerm})
+    for (auto* vf : {&this->Ge, &this->B, &this->J, &this->pressureTerm})
         for (auto const c : {Component::X, Component::Y, Component::Z})
         {
             auto& f = (*vf)(c);
@@ -706,8 +706,8 @@ TYPED_TEST(OhmTest, ThatTheLayerAddsNuLaplacianJNearTheFace)
     });
 
     double const nu = 0.001, nuMax = 0.05;
-    Ohm_t{OhmInfo::FROM(layerDict(0., nu, 0., nuMax)), layout}(this->n, this->V, this->pressureTerm,
-                                                               this->B, this->J, this->Enew);
+    Ohm_t{OhmInfo::FROM(layerDict(0., nu, 0., nuMax)),
+          layout}(this->n, this->Ge, this->pressureTerm, this->B, this->J, this->Enew);
 
     auto& Ez = this->Enew(Component::Z);
     layout.evalOnBox(Ez, [&](auto const&... ijk) {
@@ -724,10 +724,11 @@ TYPED_TEST(OhmTest, ThatAZeroLayerGivesTheSameEAsNoLayer)
     using Ohm_t  = TestFixture::Ohm_t;
     auto& layout = this->layout;
     UsableVecField<TestFixture::dim> Eref{"Eref", layout, HybridQuantity::Vector::E};
+    auto const& G = this->electronFlux();
 
     Ohm_t{OhmInfo::FROM(layerDict(1.0, 0.01, 0., 0., false)),
-          layout}(this->n, this->V, this->pressureTerm, this->B, this->J, Eref);
-    Ohm_t{OhmInfo::FROM(layerDict(1.0, 0.01, 0., 0.)), layout}(this->n, this->V, this->pressureTerm,
+          layout}(this->n, G, this->pressureTerm, this->B, this->J, Eref);
+    Ohm_t{OhmInfo::FROM(layerDict(1.0, 0.01, 0., 0.)), layout}(this->n, G, this->pressureTerm,
                                                                this->B, this->J, this->Enew);
 
     for (auto const c : {Component::X, Component::Y, Component::Z})
