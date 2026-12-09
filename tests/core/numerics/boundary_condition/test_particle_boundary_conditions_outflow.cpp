@@ -4,6 +4,8 @@
 // (nothing beyond the faces, as at an outflow face). After the deposit, the nodes whose shape
 // crosses a face hold only the inside part of it. The condition divides them by that part, so
 // every node of the patch must read the plasma density, for interpolation orders 1, 2 and 3.
+// The same for the flux on the E nodes (fluxE, what the time loop deposits): a component that is
+// dual along a face normal has other inside parts than the primal nodes.
 
 #include "core/data/particles/particle_array.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
@@ -60,14 +62,21 @@ struct OutflowFaceNodes : testing::Test
         stock{grow(domainBox, 1)};
     Grid2D rho{"rho", HybridQuantity::Scalar::rho, layout.allocSize(HybridQuantity::Scalar::rho)};
     UsableTensorField<2, 1> F{"F", layout, HybridQuantity::Vector::V};
+    // the flux on the E nodes, as the time loop deposits it, with its own density
+    Grid2D rhoE{"rhoE", HybridQuantity::Scalar::rho, layout.allocSize(HybridQuantity::Scalar::rho)};
+    UsableTensorField<2, 1> FE{"FE", layout, HybridQuantity::Vector::J};
 
     OutflowT outflow;
 
     OutflowFaceNodes()
     {
         rho.zero();
+        rhoE.zero();
         for (std::size_t c = 0; c < 3; ++c)
+        {
             F[c].zero();
+            FE[c].zero();
+        }
 
         // uniform plasma in the cells of the patch only
         double const weight = density / (perSide * perSide);
@@ -82,6 +91,7 @@ struct OutflowFaceNodes : testing::Test
 
         Interpolator<2, order> interpolate;
         interpolate(domain, rho, F, layout);
+        interpolate.depositDensityAndFluxE(domain, rhoE, FE, layout);
     }
 
     void apply(BoundaryLocation const location, Box<int, 2> const& box,
@@ -89,6 +99,8 @@ struct OutflowFaceNodes : testing::Test
     {
         data_type data{domain, patchGhost, stock, *(&rho), F};
         outflow.apply(stage, data, location, box, layout, 0.);
+        data_type dataE{domain, patchGhost, stock, *(&rhoE), FE};
+        outflow.apply(stage, dataE, location, box, layout, 0.);
     }
 
     // the face boxes and the corner boxes of the patch, ghost width 1, as SAMRAI gives them
@@ -160,6 +172,34 @@ TYPED_TEST(OutflowFaceNodes, everyNodeReadsTheDensityAndTheFluxAfterTheFourFaces
 }
 
 
+TYPED_TEST(OutflowFaceNodes, everyNodeOfTheFluxOnTheENodesReadsTheFluxAfterTheFourFaces)
+{
+    // before: the first node of F_x from an x face (dual, half a cell inside) is short
+    auto const& layout = this->layout;
+    auto const yMid    = layout.physicalStartIndex(QtyCentering::primal, Direction::Y) + 3;
+    auto const xDual0  = layout.physicalStartIndex(QtyCentering::dual, Direction::X);
+    using O            = typename TestFixture::OutflowT;
+    EXPECT_NEAR(density * bulkVel[0] * O::insideFraction(0, QtyCentering::dual),
+                this->FE[0](xDual0, yMid), this->tol * density);
+
+    this->applyAllFacesAndCorners();
+
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        auto const& Fc = this->FE[c];
+        auto const [x0, x1] = layout.physicalStartToEnd(Fc, Direction::X);
+        auto const [y0, y1] = layout.physicalStartToEnd(Fc, Direction::Y);
+        for (auto i = x0; i <= x1; ++i)
+            for (auto j = y0; j <= y1; ++j)
+                EXPECT_NEAR(density * bulkVel[c], Fc(i, j), this->tol * density)
+                    << "FE" << c << " node " << i << "," << j;
+    }
+    this->forEachPhysicalNode([&](auto i, auto j) {
+        EXPECT_NEAR(density, this->rhoE(i, j), this->tol * density) << "node " << i << "," << j;
+    });
+}
+
+
 TYPED_TEST(OutflowFaceNodes, predictedMomentsCompletesTheSameWay)
 {
     this->applyAllFacesAndCorners(ParticleBoundaryStage::PredictedMoments);
@@ -218,6 +258,15 @@ TEST(OutflowInsideFraction, isTheInsidePartOfTheBSplineShape)
     EXPECT_EQ(0.5, O3::insideFraction(0));
     EXPECT_EQ(23. / 24., O3::insideFraction(1));
     EXPECT_EQ(1.0, O3::insideFraction(2));
+    // dual along the normal: node k at face + k + 1/2
+    auto constexpr dual = QtyCentering::dual;
+    EXPECT_EQ(7. / 8., O1::insideFraction(0, dual));
+    EXPECT_EQ(1.0, O1::insideFraction(1, dual));
+    EXPECT_EQ(5. / 6., O2::insideFraction(0, dual));
+    EXPECT_EQ(1.0, O2::insideFraction(1, dual));
+    EXPECT_EQ(307. / 384., O3::insideFraction(0, dual));
+    EXPECT_EQ(383. / 384., O3::insideFraction(1, dual));
+    EXPECT_EQ(1.0, O3::insideFraction(2, dual));
 }
 
 

@@ -2,6 +2,7 @@
 #define PHARE_CORE_NUMERICS_BOUNDARY_CONDITION_PARTICLE_BOUNDARY_CONDITION_OUTFLOW_HPP
 
 #include "core/boundary/boundary_defs.hpp"
+#include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
 
 #include <array>
@@ -27,13 +28,15 @@ namespace PHARE::core
  * only the part of its shape that is inside. After each deposit (PredictedMoments, Moments),
  * before the border sums, the density and the flux of such a node are divided by that part.
  * This is exact for a uniform plasma near the face. For the B-spline shapes, node k from the
- * face (k = 0 on the face):
+ * face. The density is on primal nodes (k = 0 on the face). The flux is on the E nodes (fluxE,
+ * the flux Ohm's law reads): a component dual along the face normal (F_x at an x face) has its
+ * first node half a cell inside (k = 0 at face + 1/2):
  *
- *                 face
- *       order     k=0      k=1       k=2
- *         1       1/2      1         1
- *         2       1/2      47/48     1
- *         3       1/2      23/24     1
+ *                 primal (n, F_t)             dual along the normal (F_n)
+ *       order     k=0      k=1       k=2      k=0        k=1
+ *         1       1/2      1         1        7/8        1
+ *         2       1/2      47/48     1        5/6        1
+ *         3       1/2      23/24     1        307/384    383/384
  *
  * Only the particle moments of the population (density, flux) are touched: B, E and the other
  * fields at the face are the field conditions' job. Along the face the whole node row is scaled,
@@ -59,10 +62,20 @@ public:
     static constexpr std::size_t dimension    = Super::dimension;
     static constexpr std::size_t interp_order = GridLayoutT::options.interp_order;
 
-    /** @brief Part of the shape of node k (k = 0 on the face) that is inside the domain, for a
-     *  uniform plasma. 1 for the nodes the face does not cut. */
-    static constexpr double insideFraction(std::size_t const k)
+    /** @brief Part of the shape of node k that is inside the domain, for a uniform plasma. 1 for
+     *  the nodes the face does not cut. Primal: k = 0 on the face; dual (along the face
+     *  normal): k = 0 half a cell inside. */
+    static constexpr double insideFraction(std::size_t const k,
+                                           QtyCentering const centering = QtyCentering::primal)
     {
+        if (centering == QtyCentering::dual)
+        {
+            if (k == 0)
+                return interp_order == 1 ? 7. / 8. : interp_order == 2 ? 5. / 6. : 307. / 384.;
+            if (k == 1 and interp_order == 3)
+                return 383. / 384.;
+            return 1.;
+        }
         if (k == 0)
             return 0.5;
         if (k == 1 and interp_order == 2)
@@ -73,7 +86,12 @@ public:
     }
 
     //! number of nodes, from the face, whose shape crosses the face
-    static constexpr std::size_t cutNodes = interp_order == 1 ? 1 : 2;
+    static constexpr std::size_t cutNodes(QtyCentering const centering = QtyCentering::primal)
+    {
+        if (centering == QtyCentering::dual)
+            return interp_order == 3 ? 2 : 1;
+        return interp_order == 1 ? 1 : 2;
+    }
 
     /** @brief Outflow acts after each deposit: PredictedMoments and Moments. */
     bool actsAt(ParticleBoundaryStage const stage) const override
@@ -119,14 +137,20 @@ private:
         auto const dir       = static_cast<std::size_t>(direction);
         bool const lower     = getSide(location) == Side::Lower;
 
-        // local index of the node on the face (moments are primal: a node sits on the face)
+        // centering of the field along the face normal: n is primal, a fluxE component follows
+        // its E component
+        auto const centering = GridLayoutT::centering(field.physicalQuantity())[dir];
+
+        // local index of the first physical node from the face (on it if primal, half a cell
+        // inside if dual)
         auto const face = lower ? layout.physicalStartIndex(field, direction)
                                 : layout.physicalEndIndex(field, direction);
 
-        for (std::size_t k = 0; k < cutNodes; ++k)
+        for (std::size_t k = 0; k < cutNodes(centering); ++k)
         {
             auto const node = lower ? face + k : face - k;
-            scalePlane_(field, dir, static_cast<std::uint32_t>(node), 1. / insideFraction(k));
+            scalePlane_(field, dir, static_cast<std::uint32_t>(node),
+                        1. / insideFraction(k, centering));
         }
     }
 

@@ -61,7 +61,7 @@ std::vector<Box_t> cut(int const nPatches)
             Box_t{{h, h}, {e, e}}};
 }
 
-/** n per node (AMR index): density, flux x, y, z, summed over the patches */
+/** n per node (AMR index): density, fluxE x, y, z, summed over the patches */
 using NodeSums = std::map<std::array<int, 2>, std::array<double, 4>>;
 
 struct Result
@@ -133,11 +133,22 @@ Result run(int const nPatches, int const ppc = 50, int const extent = nCells)
             {
                 std::array<int, 2> const amr{static_cast<int>(ix) - static_cast<int>(s0) + patch->box.lower[0],
                                              static_cast<int>(iy) - static_cast<int>(s1) + patch->box.lower[1]};
-                auto& v = r.nodes[amr];
-                v[0] += rho(ix, iy);
-                for (std::size_t c = 0; c < 3; ++c)
-                    v[1 + c] += P.flux[c](ix, iy);
+                r.nodes[amr][0] += rho(ix, iy);
             }
+        // the flux the time loop deposits, on the E nodes: each component has its own shape (a
+        // dual direction has one node less); its local index maps to AMR as the density's does
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            auto& Fc           = P.fluxE[c];
+            auto const shapeFc = Fc.shape();
+            for (std::uint32_t ix = 0; ix < shapeFc[0]; ++ix)
+                for (std::uint32_t iy = 0; iy < shapeFc[1]; ++iy)
+                {
+                    std::array<int, 2> const amr{static_cast<int>(ix) - static_cast<int>(s0) + patch->box.lower[0],
+                                                 static_cast<int>(iy) - static_cast<int>(s1) + patch->box.lower[1]};
+                    r.nodes[amr][1 + c] += Fc(ix, iy);
+                }
+        }
         r.nParticles += P.domain.size();
     }
     return r;

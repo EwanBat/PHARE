@@ -152,22 +152,21 @@ double bspline(std::size_t const order, double const s)
     return a <= 1. ? 2. / 3. - a * a + 0.5 * a * a * a : (a < 2. ? (2. - a) * (2. - a) * (2. - a) / 6. : 0.);
 }
 
-/** what a node k cells from the face reads for a profile f(d) (d in cells from the face, f = 0
+/** what a node k cells from the face (k + 1/2 for a dual node) reads for a profile f(d) (d in cells from the face, f = 0
  * beyond the face), divided by the part of its shape inside the domain: what the outflow face
  * gives after completing the node */
 template<typename Fn>
-double completedNode(std::size_t const order, std::size_t const k, double const insideFraction,
-                     Fn&& f)
+double completedNode(std::size_t const order, double const k, double const insideFraction, Fn&& f)
 {
     int constexpr nq    = 40000;
-    double const lo     = std::max(0., static_cast<double>(k) - 2.);
-    double const hi     = static_cast<double>(k) + 2.;
+    double const lo     = std::max(0., k - 2.);
+    double const hi     = k + 2.;
     double const h      = (hi - lo) / nq;
     double sum          = 0.;
     for (int q = 0; q < nq; ++q)
     {
         double const d = lo + (q + 0.5) * h;
-        sum += bspline(order, d - static_cast<double>(k)) * f(d) * h;
+        sum += bspline(order, d - k) * f(d) * h;
     }
     return sum / insideFraction;
 }
@@ -311,6 +310,8 @@ TYPED_TEST(OutflowFaces, aParticleThatLeavesNeverComesBack)
 // nodes read the profile through their shape; the nodes the face cuts are completed (divided by
 // the inside part of their shape). Measured: the mean over 17 nodes along the face, far from the
 // ends (the side faces empty the plasma there too). Counting noise: about 0.01 on n, 0.012 on F.
+// F is the normal flux the time loop deposits (fluxE): dual along the normal, its node k is
+// k + 1/2 cells from the face.
 TYPED_TEST(OutflowFaces, theFaceNodesReadTheFreeStreamingProfile)
 {
     constexpr auto interp = TestFixture::interp;
@@ -345,6 +346,8 @@ TYPED_TEST(OutflowFaces, theFaceNodesReadTheFreeStreamingProfile)
         auto const along   = static_cast<Direction>(face.along());
         auto const first   = face.side < 0 ? layout.physicalStartIndex(QtyCentering::primal, normal)
                                            : layout.physicalEndIndex(QtyCentering::primal, normal);
+        auto const firstF  = face.side < 0 ? layout.physicalStartIndex(QtyCentering::dual, normal)
+                                           : layout.physicalEndIndex(QtyCentering::dual, normal);
         auto const start   = layout.physicalStartIndex(QtyCentering::primal, along);
 
         for (std::size_t k = 0; k < 6; ++k)
@@ -356,13 +359,15 @@ TYPED_TEST(OutflowFaces, theFaceNodesReadTheFreeStreamingProfile)
                 ix[face.axis]    = face.side < 0 ? first + k : first - k;
                 ix[face.along()] = start + j;
                 meanN += (*P.density)(ix[0], ix[1]);
-                meanF += face.side * P.flux[face.axis](ix[0], ix[1]);
+                ix[face.axis] = face.side < 0 ? firstF + k : firstF - k;
+                meanF += face.side * P.fluxE[face.axis](ix[0], ix[1]);
             }
             meanN /= (jHi - jLo + 1);
             meanF /= (jHi - jLo + 1);
-            double const f     = Outflow::insideFraction(k);
-            double const expN  = completedNode(interp, k, f, density);
-            double const expF  = completedNode(interp, k, f, flux);
+            double const kd    = static_cast<double>(k);
+            double const expN  = completedNode(interp, kd, Outflow::insideFraction(k), density);
+            double const expF  = completedNode(interp, kd + 0.5,
+                                               Outflow::insideFraction(k, QtyCentering::dual), flux);
             std::cout << "[measured] P3 order " << interp << " " << face.name << " node " << k
                       << ": n " << meanN << " (expected " << expN << ") | F out " << meanF
                       << " (" << expF << ")\n";
