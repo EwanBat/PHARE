@@ -6,10 +6,8 @@
 #include "core/numerics/boundary_condition/ohm_moment_ghosts.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <tuple>
 
 namespace PHARE::core
 {
@@ -64,35 +62,17 @@ public:
     static constexpr std::size_t dimension    = Super::dimension;
     static constexpr std::size_t interp_order = GridLayoutT::options.interp_order;
 
-    /** @brief Part of the shape of node k that is inside the domain, for a uniform plasma. 1 for
-     *  the nodes the face does not cut. Primal: k = 0 on the face; dual (along the face
-     *  normal): k = 0 half a cell inside. */
+    /** @brief Part of the shape of node k that is inside the domain, for a uniform plasma (the
+     *  table above). 1 for the nodes the face does not cut. */
     static constexpr double insideFraction(std::size_t const k,
                                            QtyCentering const centering = QtyCentering::primal)
     {
-        if (centering == QtyCentering::dual)
-        {
-            if (k == 0)
-                return interp_order == 1 ? 7. / 8. : interp_order == 2 ? 5. / 6. : 307. / 384.;
-            if (k == 1 and interp_order == 3)
-                return 383. / 384.;
+        // [order - 1][k], k = 0, 1
+        constexpr double primal[3][2] = {{1. / 2, 1.}, {1. / 2, 47. / 48}, {1. / 2, 23. / 24}};
+        constexpr double dual[3][2]   = {{7. / 8, 1.}, {5. / 6, 1.}, {307. / 384, 383. / 384}};
+        if (k > 1)
             return 1.;
-        }
-        if (k == 0)
-            return 0.5;
-        if (k == 1 and interp_order == 2)
-            return 47. / 48.;
-        if (k == 1 and interp_order == 3)
-            return 23. / 24.;
-        return 1.;
-    }
-
-    //! number of nodes, from the face, whose shape crosses the face
-    static constexpr std::size_t cutNodes(QtyCentering const centering = QtyCentering::primal)
-    {
-        if (centering == QtyCentering::dual)
-            return interp_order == 3 ? 2 : 1;
-        return interp_order == 1 ? 1 : 2;
+        return (centering == QtyCentering::dual ? dual : primal)[interp_order - 1][k];
     }
 
     /** @brief Outflow acts after each deposit: PredictedMoments and Moments. */
@@ -128,17 +108,6 @@ public:
         mirrorOhmMomentsAcrossFace(chargeDensity, chargeFluxE, location, ghostBox, gridLayout);
     }
 
-    /** @brief True if @p ghostBox is beyond the patch in one direction only (a face box), false
-     *  for the box of an edge or a corner. */
-    static bool isFaceBox(Box<int, dimension> const& ghostBox, Box<int, dimension> const& domain)
-    {
-        std::size_t beyond = 0;
-        for (std::size_t d = 0; d < dimension; ++d)
-            if (ghostBox.upper[d] < domain.lower[d] or ghostBox.lower[d] > domain.upper[d])
-                ++beyond;
-        return beyond == 1;
-    }
-
 private:
     template<typename Field>
     static void completeFaceNodes_(Field& field, BoundaryLocation const location,
@@ -157,41 +126,12 @@ private:
         auto const face = lower ? layout.physicalStartIndex(field, direction)
                                 : layout.physicalEndIndex(field, direction);
 
-        for (std::size_t k = 0; k < cutNodes(centering); ++k)
+        // nodes k >= 2 are never cut (factor 1)
+        for (std::uint32_t k = 0; k < 2; ++k)
         {
-            auto const node = lower ? face + k : face - k;
-            scalePlane_(field, dir, static_cast<std::uint32_t>(node),
-                        1. / insideFraction(k, centering));
-        }
-    }
-
-    // multiply by `factor` every value of `field` whose index along `dir` is `index`
-    template<typename Field>
-    static void scalePlane_(Field& field, std::size_t const dir, std::uint32_t const index,
-                            double const factor)
-    {
-        auto const shape = field.shape();
-
-        std::size_t count = 1;
-        for (std::size_t d = 0; d < dimension; ++d)
-            if (d != dir)
-                count *= shape[d];
-
-        for (std::size_t c = 0; c < count; ++c)
-        {
-            std::array<std::uint32_t, dimension> ix{};
-            std::size_t rest = c;
-            for (std::size_t d = 0; d < dimension; ++d)
-            {
-                if (d == dir)
-                {
-                    ix[d] = index;
-                    continue;
-                }
-                ix[d] = static_cast<std::uint32_t>(rest % shape[d]);
-                rest /= shape[d];
-            }
-            std::apply([&](auto... i) { field(i...) *= factor; }, ix);
+            double const factor = 1. / insideFraction(k, centering);
+            detail::forEachInPlane<dimension>(field, dir, lower ? face + k : face - k,
+                                              [&](auto const& ix) { field(ix) *= factor; });
         }
     }
 };
