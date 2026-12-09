@@ -175,7 +175,7 @@ public:
                 auto inFront      = kept->particles | std::views::filter([&](auto const& p) {
                                    return isIn(Point<int, Super::dimension>{p.iCell}, ownBox);
                                });
-                interpolator_.depositDensityAndFluxE(inFront, data.density, data.flux, gridLayout);
+                deposit_(inFront, data, gridLayout);
                 break;
             }
             case ParticleBoundaryStage::Refill:
@@ -199,8 +199,7 @@ public:
                 auto const ownBox = frontOfOwnCells(ghostBox, gridLayout.AMRBox());
                 toDeposit_.clear();
                 stock.export_particles(ownBox, toDeposit_, [](auto const& p) { return p; });
-                interpolator_.depositDensityAndFluxE(toDeposit_, data.density, data.flux,
-                                                     gridLayout);
+                deposit_(toDeposit_, data, gridLayout);
                 break;
             }
             case ParticleBoundaryStage::Leavers:
@@ -212,6 +211,29 @@ public:
 
 private:
     using particle_type = ParticleArrayT::value_type;
+
+    /** @brief Deposit the stock in front of the patch where the flux of @p data lives: on the E
+     *  nodes (the time loop's fluxE, since upstream #1610) or on the moment nodes (the outputs'
+     *  flux, HybridLazyMoments, whose Moments stage completes the moments of the outputs). */
+    template<typename Particles>
+    void deposit_(Particles&& particles, data_type& data, GridLayoutT const& gridLayout)
+    {
+        if (onMomentNodes_(data))
+            interpolator_(particles, data.density, data.flux, gridLayout);
+        else
+            interpolator_.depositDensityAndFluxE(particles, data.density, data.flux, gridLayout);
+    }
+
+    /** @brief True if every flux component has the centering of the density (V: moment nodes),
+     *  false otherwise (E nodes: E_x is dual along x, V_x primal). */
+    static bool onMomentNodes_(data_type const& data)
+    {
+        auto const nodes = GridLayoutT::centering(data.density.physicalQuantity());
+        for (std::size_t c = 0; c < 3; ++c)
+            if (GridLayoutT::centering(data.flux[c].physicalQuantity()) != nodes)
+                return false;
+        return true;
+    }
     using interpolator_type
         = Interpolator<Super::dimension, GridLayoutT::options.interp_order>;
 

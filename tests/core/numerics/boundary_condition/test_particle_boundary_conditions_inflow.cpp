@@ -393,6 +393,59 @@ TEST_F(InflowMoments2D, momentsDepositsTheDensityAndTheFluxOfTheWind)
 }
 
 
+// The Moments stage deposits the stock where the flux lives: on the moment nodes for the outputs
+// (quantity V, HybridLazyMoments, as all deposits did before upstream #1610), on the E nodes for
+// the time loop (quantity J, fluxE). Each must equal the deposit of the same particles by the
+// matching interpolator call, node by node and bit for bit.
+TEST_F(InflowMoments2D, momentsDepositsOnTheNodesOfTheFluxItIsGiven)
+{
+    Arrays arrays{particleBox};
+    Moments unused{layout};
+    apply(ParticleBoundaryStage::Init, arrays, unused);
+
+    auto const ownBox = frontOfOwnCells(ghostBox, layout.AMRBox());
+    ParticleArrayT inFront{particleBox};
+    arrays.stock.export_particles(ownBox, inFront, [](auto const& p) { return p; });
+    ASSERT_EQ(ownBox.size() * ppc, inFront.size());
+
+    auto const expectSame = [](auto const& expected, auto const& actual, std::string const& name) {
+        ASSERT_EQ(expected.size(), actual.size()) << name;
+        for (std::size_t i = 0; i < expected.size(); ++i)
+            EXPECT_EQ(expected.data()[i], actual.data()[i]) << name << " index " << i;
+    };
+    auto const momentsOn = [&](HybridQuantity::Vector const quantity, auto&& depositExpected) {
+        Grid2D rho{"rho", HybridQuantity::Scalar::rho,
+                   layout.allocSize(HybridQuantity::Scalar::rho)};
+        UsableTensorField<2, 1> F{"F", layout, quantity};
+        Grid2D rhoRef{"rhoRef", HybridQuantity::Scalar::rho,
+                      layout.allocSize(HybridQuantity::Scalar::rho)};
+        UsableTensorField<2, 1> FRef{"FRef", layout, quantity};
+        rho.zero();
+        rhoRef.zero();
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            F[c].zero();
+            FRef[c].zero();
+        }
+        data_type data{arrays.domain, arrays.patchGhost, arrays.stock, *(&rho), F};
+        inflow.apply(ParticleBoundaryStage::Moments, data, BoundaryLocation::XLower, ghostBox,
+                     layout, time);
+        depositExpected(*(&rhoRef), FRef);
+        expectSame(rhoRef, rho, "n");
+        for (std::size_t c = 0; c < 3; ++c)
+            expectSame(FRef[c], F[c], "F" + std::to_string(c));
+    };
+
+    Interpolator<2, 1> interpolate;
+    momentsOn(HybridQuantity::Vector::V, [&](auto& rhoRef, auto& FRef) {
+        interpolate(inFront, rhoRef, FRef, layout);
+    });
+    momentsOn(HybridQuantity::Vector::J, [&](auto& rhoRef, auto& FRef) {
+        interpolate.depositDensityAndFluxE(inFront, rhoRef, FRef, layout);
+    });
+}
+
+
 // Ohm reads n and chargeFluxE one node beyond the patch (upstream #1610). The stock, 1 cell at
 // order 1, gives those nodes only part of their value, so the inflow face mirrors them across the
 // face like the outflow face (mirrorOhmMomentsAcrossFace): node face - k takes face + k (primal),
