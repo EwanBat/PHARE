@@ -19,9 +19,7 @@
 //
 // The border sum is played here by adding, node by node (AMR index), what every patch holds.
 
-#include "inflow_updater_fixture.hpp"
-
-#include "core/numerics/boundary_condition/particle_boundary_condition_outflow.hpp"
+#include "outflow_updater_helpers.hpp"
 
 #include "gtest/gtest.h"
 
@@ -32,7 +30,6 @@
 #include <iostream>
 #include <map>
 #include <memory>
-#include <random>
 #include <set>
 #include <type_traits>
 #include <vector>
@@ -43,11 +40,6 @@ using namespace PHARE::core::inflow_test;
 namespace
 {
 int constexpr nCells = 24;
-
-template<std::size_t interp>
-using Outflow_t = ParticleBoundaryConditionOutflow<typename Setup2D<interp>::ParticleArray,
-                                                   typename Setup2D<interp>::Field_t,
-                                                   typename Setup2D<interp>::GridLayout>;
 
 template<typename Box_t>
 std::vector<Box_t> cut(int const nPatches)
@@ -92,28 +84,8 @@ Result run(int const nPatches, int const ppc = 50, int const extent = nCells)
             }
 
     // n = 1, drifting toward the two outflow faces
-    std::array<double, 3> const V{-0.3, -0.2, 0.1};
-    for (int i = 0; i < extent; ++i)
-        for (int j = 0; j < extent; ++j)
-        {
-            std::seed_seq seq{7u, static_cast<std::uint32_t>(i + 1000),
-                              static_cast<std::uint32_t>(j + 1000)};
-            std::mt19937_64 gen{seq};
-            std::uniform_real_distribution<double> uniform{0., 1.};
-            std::normal_distribution<double> normal{0., 1.};
-            std::array<int, 2> const cell{i, j};
-            for (auto& patch : world.patches)
-                if (isIn(cell, patch->box))
-                    for (int k = 0; k < ppc; ++k)
-                    {
-                        std::array<double, 3> v{};
-                        for (std::size_t c = 0; c < 3; ++c)
-                            v[c] = V[c] + normal(gen);
-                        std::array<double, 2> const delta{uniform(gen), uniform(gen)};
-                        patch->pops[0]->domain.push_back(
-                            typename S::Particle_t{1. / ppc, cell, delta, v});
-                    }
-        }
+    load(world, Box_t{{0, 0}, {extent - 1, extent - 1}}, 1., {-0.3, -0.2, 0.1}, 1.,
+         static_cast<std::uint32_t>(ppc));
 
     world.init(0.);
     for (std::size_t step = 1; step <= 5; ++step)
@@ -124,63 +96,25 @@ Result run(int const nPatches, int const ppc = 50, int const extent = nCells)
     {
         auto& P            = *patch->pops[0];
         auto const& layout = patch->layout;
-        auto const s0      = layout.physicalStartIndex(QtyCentering::primal, Direction::X);
-        auto const s1      = layout.physicalStartIndex(QtyCentering::primal, Direction::Y);
-        auto& rho          = *P.density;
-        auto const shape   = rho.shape();
-        for (std::uint32_t ix = 0; ix < shape[0]; ++ix)
-            for (std::uint32_t iy = 0; iy < shape[1]; ++iy)
-            {
-                std::array<int, 2> const amr{static_cast<int>(ix) - static_cast<int>(s0) + patch->box.lower[0],
-                                             static_cast<int>(iy) - static_cast<int>(s1) + patch->box.lower[1]};
-                r.nodes[amr][0] += rho(ix, iy);
-            }
-        // the flux the time loop deposits, on the E nodes: each component has its own shape (a
-        // dual direction has one node less); its local index maps to AMR as the density's does
+        int const s0       = layout.physicalStartIndex(QtyCentering::primal, Direction::X);
+        int const s1       = layout.physicalStartIndex(QtyCentering::primal, Direction::Y);
+        // add `field` to slot `slot` of the node sums. The flux the time loop deposits is on the
+        // E nodes: each component has its own shape (a dual direction has one node less); its
+        // local index maps to AMR as the density's does
+        auto const add = [&](auto const& field, std::size_t const slot) {
+            auto const shape = field.shape();
+            for (std::uint32_t ix = 0; ix < shape[0]; ++ix)
+                for (std::uint32_t iy = 0; iy < shape[1]; ++iy)
+                    r.nodes[{static_cast<int>(ix) - s0 + patch->box.lower[0],
+                             static_cast<int>(iy) - s1 + patch->box.lower[1]}][slot]
+                        += field(ix, iy);
+        };
+        add(*P.density, 0);
         for (std::size_t c = 0; c < 3; ++c)
-        {
-            auto& Fc           = P.fluxE[c];
-            auto const shapeFc = Fc.shape();
-            for (std::uint32_t ix = 0; ix < shapeFc[0]; ++ix)
-                for (std::uint32_t iy = 0; iy < shapeFc[1]; ++iy)
-                {
-                    std::array<int, 2> const amr{static_cast<int>(ix) - static_cast<int>(s0) + patch->box.lower[0],
-                                                 static_cast<int>(iy) - static_cast<int>(s1) + patch->box.lower[1]};
-                    r.nodes[amr][1 + c] += Fc(ix, iy);
-                }
-        }
+            add(P.fluxE[c], 1 + c);
         r.nParticles += P.domain.size();
     }
     return r;
-}
-
-/** centred B-spline shape of interpolation order @p order, @p s in cells */
-double bspline(std::size_t const order, double const s)
-{
-    double const a = std::abs(s);
-    if (order == 1)
-        return a < 1. ? 1. - a : 0.;
-    if (order == 2)
-        return a <= 0.5 ? 0.75 - a * a : (a < 1.5 ? 0.5 * (1.5 - a) * (1.5 - a) : 0.);
-    return a <= 1. ? 2. / 3. - a * a + 0.5 * a * a * a
-                   : (a < 2. ? (2. - a) * (2. - a) * (2. - a) / 6. : 0.);
-}
-
-/** node k cells from a lower outflow face, for the free-streaming profile of a plasma drifting
- * out at u (vth 1, time t): what the node reads, divided by the inside part of its shape */
-double completedNode1D(std::size_t const order, std::size_t const k, double const f, double const u,
-                       double const t)
-{
-    int constexpr nq = 40000;
-    double const lo  = std::max(0., static_cast<double>(k) - 2.);
-    double const h   = (static_cast<double>(k) + 2. - lo) / nq;
-    double sum       = 0.;
-    for (int q = 0; q < nq; ++q)
-    {
-        double const d = lo + (q + 0.5) * h;
-        sum += bspline(order, d - static_cast<double>(k)) * Phi(u + d * dx / t) * h;
-    }
-    return sum / f;
 }
 
 /** largest difference between two node sums, over the nodes of both (a missing node is 0) */
@@ -251,11 +185,15 @@ TYPED_TEST(OutflowLayout, theCornerNodeIsCompletedByBothFaces)
     using Outflow         = Outflow_t<interp>;
     auto const r          = run<interp>(1, 4000, 10);
     double const t        = 5 * 0.01;
+    // free-streaming density at d cells from a lower face, drift u out (vth 1, time t)
+    auto const along = [&](double const u) {
+        return [=](double const d) { return Phi(u + d * dx / t); };
+    };
     for (auto const& [i, j] : {std::pair{0, 0}, std::pair{1, 0}, std::pair{0, 1}, std::pair{1, 1}})
     {
         double const expected
-            = completedNode1D(interp, i, Outflow::insideFraction(i), 0.3, t)
-              * completedNode1D(interp, j, Outflow::insideFraction(j), 0.2, t);
+            = completedNode(interp, i, Outflow::insideFraction(i), along(0.3))
+              * completedNode(interp, j, Outflow::insideFraction(j), along(0.2));
         double const measured = r.nodes.at({i, j})[0];
         std::cout << "[measured] C4 order " << interp << " node (" << i << ", " << j << "): n "
                   << measured << " (expected " << expected << ")\n";

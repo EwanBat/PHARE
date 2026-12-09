@@ -104,32 +104,24 @@ struct OutflowFaceNodes : testing::Test
         outflow.apply(stage, dataE, location, box, layout, 0.);
     }
 
-    // the face boxes and the corner boxes of the patch, ghost width 1, as SAMRAI gives them
-    // (a face box also covers the cells in front of the neighbours along the face)
-    void applyAllFacesAndCorners(ParticleBoundaryStage const stage = ParticleBoundaryStage::Moments)
+    // fn(location, box) on the face boxes of the patch, ghost width 1, as SAMRAI gives them (a
+    // face box also covers the cells in front of the neighbours along the face), then the corners
+    template<typename Fn>
+    void forFacesAndCorners(Fn&& fn) const
     {
         auto const lo = domainBox.lower, up = domainBox.upper;
-        apply(BoundaryLocation::XLower, {{lo[0] - 1, lo[1] - 1}, {lo[0] - 1, up[1] + 1}}, stage);
-        apply(BoundaryLocation::XUpper, {{up[0] + 1, lo[1] - 1}, {up[0] + 1, up[1] + 1}}, stage);
-        apply(BoundaryLocation::YLower, {{lo[0] - 1, lo[1] - 1}, {up[0] + 1, lo[1] - 1}}, stage);
-        apply(BoundaryLocation::YUpper, {{lo[0] - 1, up[1] + 1}, {up[0] + 1, up[1] + 1}}, stage);
+        using B       = Box<int, 2>;
+        fn(BoundaryLocation::XLower, B{{lo[0] - 1, lo[1] - 1}, {lo[0] - 1, up[1] + 1}});
+        fn(BoundaryLocation::XUpper, B{{up[0] + 1, lo[1] - 1}, {up[0] + 1, up[1] + 1}});
+        fn(BoundaryLocation::YLower, B{{lo[0] - 1, lo[1] - 1}, {up[0] + 1, lo[1] - 1}});
+        fn(BoundaryLocation::YUpper, B{{lo[0] - 1, up[1] + 1}, {up[0] + 1, up[1] + 1}});
         for (auto const& corner : cornerBoxes())
-            apply(BoundaryLocation::XLower, corner, stage); // master location: any
+            fn(BoundaryLocation::XLower, corner); // master location: any
     }
 
-    // the Ohm-moment ghost fill of the four faces and the corners, on rhoE and FE
-    void fillOhmMomentGhostsAllFacesAndCorners()
+    void applyAllFacesAndCorners(ParticleBoundaryStage const stage = ParticleBoundaryStage::Moments)
     {
-        auto const lo = domainBox.lower, up = domainBox.upper;
-        auto const fill = [&](BoundaryLocation const location, Box<int, 2> const& box) {
-            outflow.fillOhmMomentGhosts(*rhoE, FE, location, box, layout);
-        };
-        fill(BoundaryLocation::XLower, {{lo[0] - 1, lo[1] - 1}, {lo[0] - 1, up[1] + 1}});
-        fill(BoundaryLocation::XUpper, {{up[0] + 1, lo[1] - 1}, {up[0] + 1, up[1] + 1}});
-        fill(BoundaryLocation::YLower, {{lo[0] - 1, lo[1] - 1}, {up[0] + 1, lo[1] - 1}});
-        fill(BoundaryLocation::YUpper, {{lo[0] - 1, up[1] + 1}, {up[0] + 1, up[1] + 1}});
-        for (auto const& corner : cornerBoxes())
-            fill(BoundaryLocation::XLower, corner);
+        forFacesAndCorners([&](auto const loc, auto const& box) { apply(loc, box, stage); });
     }
 
     std::array<Box<int, 2>, 4> cornerBoxes() const
@@ -221,7 +213,9 @@ TYPED_TEST(OutflowFaceNodes, everyNodeOfTheFluxOnTheENodesReadsTheFluxAfterTheFo
 TYPED_TEST(OutflowFaceNodes, theOhmMomentGhostsReadTheUniformPlasmaAfterTheMirror)
 {
     this->applyAllFacesAndCorners();
-    this->fillOhmMomentGhostsAllFacesAndCorners();
+    this->forFacesAndCorners([&](auto const location, auto const& box) {
+        this->outflow.fillOhmMomentGhosts(*this->rhoE, this->FE, location, box, this->layout);
+    });
 
     auto const checkAll = [&](auto const& field, double const expected, std::string const& name) {
         auto const shape = field.shape();
