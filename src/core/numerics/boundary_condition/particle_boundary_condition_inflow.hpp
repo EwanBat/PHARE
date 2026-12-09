@@ -3,6 +3,7 @@
 
 #include "core/boundary/boundary_defs.hpp"
 #include "core/data/ions/particle_initializers/maxwellian_particle_initializer.hpp"
+#include "core/numerics/boundary_condition/ohm_moment_ghosts.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
 #include "core/numerics/interpolator/interpolator.hpp"
 #include "core/utilities/random.hpp"
@@ -64,7 +65,8 @@ class ParticleBoundaryConditionInflow
 {
 public:
     using Super     = IParticleBoundaryCondition<ParticleArrayT, FieldT, GridLayoutT>;
-    using data_type = Super::data_type;
+    using data_type         = Super::data_type;
+    using vector_field_type = Super::vector_field_type;
 
     /**
      * @param density inflow density.
@@ -120,6 +122,20 @@ public:
     ParticleBoundaryConditionType getType() const override
     {
         return ParticleBoundaryConditionType::Inflow;
+    }
+
+    /** @brief Mirror the charge density and the charge flux (E nodes) across the face, into the
+     *  ghost nodes Ohm's law reads one node beyond the patch (upstream #1610). The stock is the
+     *  particle ghost layer, 1 cell at order 1: it gives these nodes only part of their value
+     *  (n about half, the flux 7/8). Same rule as the outflow face (mirrorOhmMomentsAcrossFace).
+     *  To replace by a stock thick enough to fill them (2 / 3 / 3 cells at order 1 / 2 / 3) once
+     *  the field ghosts are wide enough for its deposit (2-cell ghosts). */
+    void fillOhmMomentGhosts(FieldT& chargeDensity, vector_field_type& chargeFluxE,
+                             BoundaryLocation const location,
+                             Box<int, Super::dimension> const& ghostBox,
+                             GridLayoutT const& gridLayout) const override
+    {
+        mirrorOhmMomentsAcrossFace(chargeDensity, chargeFluxE, location, ghostBox, gridLayout);
     }
 
     void apply(ParticleBoundaryStage const stage, data_type& data,
