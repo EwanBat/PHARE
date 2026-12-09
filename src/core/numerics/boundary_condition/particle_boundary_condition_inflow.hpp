@@ -14,9 +14,9 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <format>
 #include <limits>
 #include <ranges>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -91,23 +91,20 @@ public:
 
         // pyphare refuses these too, but a dict written by hand reaches this point directly:
         // a negative weight or a NaN velocity would run silently
-        auto const refuse = [&](std::string const& what, double const value) {
-            std::ostringstream message;
-            message << "Inflow boundary: population '" << population.name << "': " << what
-                    << ", got " << value << ".";
-            throw std::runtime_error(message.str());
+        auto const check = [&](bool const ok, std::string const& what, double const value) {
+            if (!ok)
+                throw std::runtime_error("Inflow boundary: population '" + population.name + "': "
+                                         + what + std::format(", got {}.", value));
         };
-        if (!std::isfinite(density_) or !(density_ > 0.))
-            refuse("the density must be a finite positive number", density_);
+        check(std::isfinite(density_) and density_ > 0.,
+              "the density must be a finite positive number", density_);
         for (std::size_t c = 0; c < 3; ++c)
         {
-            if (!std::isfinite(velocity_[c]))
-                refuse("the velocity must be finite (component " + std::to_string(c) + ")",
-                       velocity_[c]);
-            if (!std::isfinite(thermalVelocity_[c]) or thermalVelocity_[c] < 0.)
-                refuse("the thermal velocity must be finite and not negative (component "
-                           + std::to_string(c) + ")",
-                       thermalVelocity_[c]);
+            auto const comp = " (component " + std::to_string(c) + ")";
+            check(std::isfinite(velocity_[c]), "the velocity must be finite" + comp, velocity_[c]);
+            check(std::isfinite(thermalVelocity_[c]) and thermalVelocity_[c] >= 0.,
+                  "the thermal velocity must be finite and not negative" + comp,
+                  thermalVelocity_[c]);
         }
     }
 
@@ -156,7 +153,7 @@ public:
                 // in the whole box, in the temp stock, and keep it for the Refill at the same time
                 auto kept = findKept_(ghostBox);
                 if (kept == kept_.end())
-                    kept = kept_.insert(kept_.end(), Kept{ghostBox, time, {}});
+                    kept = kept_.insert(kept_.end(), Kept{ghostBox});
                 kept->time = time;
                 kept->particles.clear();
                 drawStock_(kept->particles, ghostBox, gridLayout, time);
@@ -224,15 +221,11 @@ private:
             interpolator_.depositDensityAndFluxE(particles, data.density, data.flux, gridLayout);
     }
 
-    /** @brief True if every flux component has the centering of the density (V: moment nodes),
-     *  false otherwise (E nodes: E_x is dual along x, V_x primal). */
+    /** @brief Flux on the density's nodes (V: moment nodes), not on the E nodes (E_x dual in x). */
     static bool onMomentNodes_(data_type const& data)
     {
-        auto const nodes = GridLayoutT::centering(data.density.physicalQuantity());
-        for (std::size_t c = 0; c < 3; ++c)
-            if (GridLayoutT::centering(data.flux[c].physicalQuantity()) != nodes)
-                return false;
-        return true;
+        return GridLayoutT::centering(data.flux[0].physicalQuantity())
+               == GridLayoutT::centering(data.density.physicalQuantity());
     }
     using interpolator_type
         = Interpolator<Super::dimension, GridLayoutT::options.interp_order>;
@@ -263,13 +256,13 @@ private:
 
     /** A temp stock drawn by PredictedRefill, deposited by PredictedMoments, used by the Refill
      * of the same box at the same time. One condition serves every patch of its face on this
-     * rank (and a corner box it rules), so it keeps one per ghost box. Refill uses it once (its time becomes NaN, its memory stays for
-     * the next step); Init clears them all. */
+     * rank (and a corner box it rules), so it keeps one per ghost box. Refill uses it once (its
+     * time becomes NaN, its memory stays for the next step); Init clears them all. */
     struct Kept
     {
         Box<int, Super::dimension> box;
-        double time;
-        std::vector<particle_type> particles;
+        double time = std::numeric_limits<double>::quiet_NaN();
+        std::vector<particle_type> particles{};
     };
     std::vector<Kept> kept_; //!< a few entries: one per ghost box of this face on this rank
 
