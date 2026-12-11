@@ -478,7 +478,7 @@ private:
                             ParticleBoundaryConditionType::Daughton>(pop.name, pop, options);
                     else
                         boundary->template registerParticleCondition<
-                            ParticleBoundaryConditionType::Open>(pop.name);
+                            ParticleBoundaryConditionType::Outflow>(pop.name);
                 }
             }
         }

@@ -29,7 +29,6 @@
 #include "core/data/ions/ion_population/particle_pack.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_inflow.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_outflow.hpp"
-#include "core/numerics/boundary_condition/particle_boundary_condition_open.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_daughton.hpp"
 #include "core/numerics/ion_updater/ion_updater.hpp"
 #include "core/utilities/box/box.hpp"

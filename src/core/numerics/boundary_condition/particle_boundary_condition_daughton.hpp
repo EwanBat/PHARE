@@ -5,6 +5,7 @@
 #include "core/data/ions/particle_initializers/maxwellian_particle_initializer.hpp"
 #include "core/numerics/boundary_condition/daughton_face_sums.hpp"
 #include "core/numerics/boundary_condition/daughton_injection.hpp"
+#include "core/numerics/boundary_condition/ohm_moment_ghosts.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
 #include "core/numerics/interpolator/interpolator.hpp"
 #include "core/utilities/box/box_spans.hpp"
@@ -113,6 +114,7 @@ class ParticleBoundaryConditionDaughton
 public:
     using Super     = IParticleBoundaryCondition<ParticleArrayT, FieldT, GridLayoutT>;
     using data_type = Super::data_type;
+    using vector_field_type = Super::vector_field_type;
     static constexpr std::size_t dimension = Super::dimension;
 
     using Options = DaughtonOptions;
@@ -162,6 +164,15 @@ public:
 
     //! the fit reads the border-summed 10 sums of the face nodes
     bool usesFaceSums() const override { return true; }
+
+    /** @brief Ohm's ghost n and chargeFluxE beyond the face: mirrored, as on the inflow and
+     *  outflow faces (mirrorOhmMomentsAcrossFace, upstream #1610). */
+    void fillOhmMomentGhosts(FieldT& chargeDensity, vector_field_type& chargeFluxE,
+                             BoundaryLocation const location, Box<int, dimension> const& ghostBox,
+                             GridLayoutT const& gridLayout) const override
+    {
+        mirrorOhmMomentsAcrossFace(chargeDensity, chargeFluxE, location, ghostBox, gridLayout);
+    }
 
     bool actsAt(ParticleBoundaryStage const stage) const override
     {
@@ -468,7 +479,13 @@ private:
                 toDeposit_.push_back(particle_type{weight, ghostCell, delta, v});
             }
         });
-        interpolator_(toDeposit_, data.density, data.flux, layout);
+        // on the nodes of the flux given: E nodes in the time loop (upstream #1610), moment nodes
+        // for the outputs (HybridLazyMoments)
+        if (GridLayoutT::centering(data.flux[0].physicalQuantity())
+            == GridLayoutT::centering(data.density.physicalQuantity()))
+            interpolator_(toDeposit_, data.density, data.flux, layout);
+        else
+            interpolator_.depositDensityAndFluxE(toDeposit_, data.density, data.flux, layout);
         if (intoSums and data.sums[0])
             daughton::depositSums(toDeposit_, data.sums, layout, [](auto const&) { return true; });
     }

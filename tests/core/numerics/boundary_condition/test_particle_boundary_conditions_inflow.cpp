@@ -4,7 +4,7 @@
 #include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_inflow.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_none.hpp"
-#include "core/numerics/boundary_condition/particle_boundary_condition_open.hpp"
+#include "core/numerics/boundary_condition/particle_boundary_condition_outflow.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_reflective.hpp"
 
 #include "hybrid_bc_test_fixtures.hpp"
@@ -503,12 +503,12 @@ TEST(StepStart, noExistingConditionActsThen)
     using ParticleArrayT = ParticleArray<2>;
     ParticleBoundaryConditionInflow<ParticleArrayT, Field2D, GridLayout2D> const inflow{
         1., {1., 0., 0.}, {.3, .3, .3}, ParticleBoundaryInfo{"protons", 10, 1}};
-    ParticleBoundaryConditionOpen<ParticleArrayT, Field2D, GridLayout2D> const open;
+    ParticleBoundaryConditionOutflow<ParticleArrayT, Field2D, GridLayout2D> const outflow;
     ParticleBoundaryConditionReflective<ParticleArrayT, Field2D, GridLayout2D> const reflective;
     ParticleBoundaryConditionNone<ParticleArrayT, Field2D, GridLayout2D> const none;
 
     EXPECT_FALSE(inflow.actsAt(ParticleBoundaryStage::StepStart));
-    EXPECT_FALSE(open.actsAt(ParticleBoundaryStage::StepStart));
+    EXPECT_FALSE(outflow.actsAt(ParticleBoundaryStage::StepStart));
     EXPECT_FALSE(reflective.actsAt(ParticleBoundaryStage::StepStart));
     EXPECT_FALSE(none.actsAt(ParticleBoundaryStage::StepStart));
 

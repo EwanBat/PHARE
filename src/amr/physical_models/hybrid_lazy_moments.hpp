@@ -199,7 +199,7 @@ private:
                 = rm.getIDsList(pop.name(), density_.name(), pop.flux().name());
             faces.registerIDs(particlesId, densityId, fluxId);
             for (auto& patch : level)
-                faces.apply(*patch, core::ParticleBoundaryStage::Moments, time);
+                faces.apply(*patch, core::ParticleBoundaryStage::Moments, time, /*dt=*/0.);
         }
     }
 

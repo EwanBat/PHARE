@@ -262,7 +262,7 @@ TEST(SuperMagnetofastHybridInflowFactory, refusesAMissingKey)
 //                 B -> DivergenceFreeTransverseNeumann, or DivergenceFreeTransverseDirichlet if
 //                      "B" is given
 //     particles   a population named in "populations" (a list of names) -> Daughton
-//                 a population not named                               -> Open
+//                 a population not named                               -> Outflow
 //     options     space_filter, time_filter (bools, default false), tau_R (default 1, in
 //                 1/Omega_ci, read only with time_filter)
 
@@ -318,7 +318,7 @@ TEST(DaughtonOpenFactory, namedPopulationsGetDaughtonWithTauR)
         ASSERT_NE(d, nullptr) << name;
         EXPECT_DOUBLE_EQ(2.5, d->options().tauR);
     }
-    EXPECT_EQ(PBC::Open, boundary->getParticleCondition("beam")->getType());
+    EXPECT_EQ(PBC::Outflow, boundary->getParticleCondition("beam")->getType());
 }
 
 
