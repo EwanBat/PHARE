@@ -484,9 +484,6 @@ class DaughtonOpenBoundary(Boundary):
     the ghost layer drawn from the previous state, so in effect the memory is about 2 tau_R; with
     no time filter about one step of memory is left.
 
-    'populations' names the populations that come in, for example ["protons"]. Populations not
-    named only leave.
-
     Fields: without 'B', B is divergence-free Neumann (zero gradient). With 'B' = [Bx, By, Bz],
     the components of B along the face are set to it (Dirichlet) and the normal one comes from
     div B = 0. E: zero gradient in both cases.
@@ -494,7 +491,6 @@ class DaughtonOpenBoundary(Boundary):
 
     type = "daughton-open"
     models = frozenset({"HybridModel"})
-    populations: object
     location: InitVar[str]
     ndim: InitVar[int]
     space_filter: object = False  # True: box9 on the face node sums
@@ -506,22 +502,6 @@ class DaughtonOpenBoundary(Boundary):
 
     def __post_init__(self, location, ndim):
         where = f"daughton-open boundary '{location}'"
-        if isinstance(self.populations, str) or not isinstance(
-            self.populations, (list, tuple)
-        ):
-            raise TypeError(
-                f"'populations' at {where} must be a list of population names, "
-                f"got {self.populations!r}"
-            )
-        if not self.populations:
-            raise ValueError(f"'populations' at {where} must name at least one population")
-        for name in self.populations:
-            if not isinstance(name, str):
-                raise TypeError(f"population names at {where} must be strings, got {name!r}")
-        if len(set(self.populations)) != len(self.populations):
-            raise ValueError(f"'populations' at {where} names a population twice: {self.populations!r}")
-        self.populations = list(self.populations)
-
         tau_R = self.tau_R
         if (
             isinstance(tau_R, bool)
@@ -549,7 +529,6 @@ class DaughtonOpenBoundary(Boundary):
 
     def populate_dict(self, dp, bc_path, ndim):
         super().populate_dict(dp, bc_path, ndim)
-        dp.add_vector_string(f"{bc_path}/populations", self.populations)
         dp.add_double(f"{bc_path}/tau_R", self.tau_R)
         dp.add_bool(f"{bc_path}/space_filter", self.space_filter)
         dp.add_bool(f"{bc_path}/time_filter", self.time_filter)
@@ -738,7 +717,7 @@ def check_wind_populations_exist(sim, model_populations):
     (safety net for dicts written by hand). Raises ValueError naming the face, the name and the
     model's populations."""
     for location, bc in sim.domain_boundaries.items():
-        if not isinstance(bc, (SuperMagnetofastHybridInflowBoundary, DaughtonOpenBoundary)):
+        if not isinstance(bc, SuperMagnetofastHybridInflowBoundary):
             continue
         for name in bc.populations:
             if name not in model_populations:

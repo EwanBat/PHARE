@@ -545,7 +545,7 @@ class TestDaughtonOpenInputs(unittest.TestCase):
     divergence-free Neumann or, with 'B', Dirichlet)."""
 
     def _resolve(self, location="xlower", **bc_overrides):
-        bc = {"type": "daughton-open", "populations": ["protons"]}
+        bc = {"type": "daughton-open"}
         bc.update(bc_overrides)
         opposite = location[0] + ("upper" if location.endswith("lower") else "lower")
         return boundary.resolve_boundaries(
@@ -557,7 +557,6 @@ class TestDaughtonOpenInputs(unittest.TestCase):
     def test_defaults(self):
         bc = self._resolve()
         self.assertIsInstance(bc, boundary.DaughtonOpenBoundary)
-        self.assertEqual(["protons"], bc.populations)
         self.assertEqual(1.0, bc.tau_R)
         self.assertFalse(bc.space_filter)
         self.assertFalse(bc.time_filter)
@@ -575,17 +574,16 @@ class TestDaughtonOpenInputs(unittest.TestCase):
             boundary.resolve_boundaries(
                 2,
                 domain_boundaries={
-                    "xlower": {"type": "daughton-open", "populations": ["protons"]},
+                    "xlower": {"type": "daughton-open"},
                     "xupper": {"type": "open"},
                 },
                 model_options=["MHDModel"],
             )
 
-    def test_populations_is_a_list_of_names(self):
-        self.assertEqual(["protons", "alpha"], self._resolve(populations=("protons", "alpha")).populations)
-        for bad in ("protons", [], [1], ["protons", "protons"], {"protons": {}}):
-            with self.subTest(populations=bad), self.assertRaises((ValueError, TypeError)):
-                self._resolve(populations=bad)
+    def test_populations_key_is_refused(self):
+        # every population gets Daughton (2026-12-11): there is no list to give
+        with self.assertRaises(ValueError):
+            self._resolve(populations=["protons"])
 
     def test_tau_R(self):
         self.assertEqual(0.0, self._resolve(tau_R=0).tau_R)  # no time filter
@@ -631,15 +629,12 @@ class TestDaughtonOpenInputs(unittest.TestCase):
             def add_string(self, path, val):
                 self.values[path] = val
 
-            def add_vector_string(self, path, val):
-                self.values[path] = list(val)
-
         for B in (None, [0.0, 0.0, 0.0]):
             with self.subTest(B=B):
                 dp = Recorder()
                 self._resolve(tau_R=0.5, B=B).populate_dict(dp, "bc", 2)
                 self.assertEqual("daughton_open", dp.values["bc/type"])
-                self.assertEqual(["protons"], dp.values["bc/populations"])
+                self.assertNotIn("bc/populations", dp.values)
                 self.assertEqual(0.5, dp.values["bc/tau_R"])
                 self.assertEqual(False, dp.values["bc/space_filter"])  # filters off by default
                 self.assertEqual(False, dp.values["bc/time_filter"])

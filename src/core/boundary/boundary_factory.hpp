@@ -405,14 +405,9 @@ private:
      *                            set, the normal one comes from div B = 0
      *      E                 ->  Neumann (zero gradient)
      *
-     *  Particles, population by population:
-     *
-     *      named in data["populations"] (a list of names)  ->  Daughton: they leave freely, and
-     *                                         come in from a Maxwellian fitted inside; filters
-     *                                         off by default: "space_filter" (bool) = box9,
-     *                                         "time_filter" (bool) with "tau_R" (1/Omega_ci,
-     *                                         default 1)
-     *      not named                      ->  Open: their particles leave freely
+     *  Particles: every population gets Daughton: they leave freely, and come in from a
+     *  Maxwellian fitted inside; filters off by default: "space_filter" (bool) = box9,
+     *  "time_filter" (bool) with "tau_R" (1/Omega_ci, default 1)
      */
     static void register_daughton_open_conditions_(boundary_ptr_type& boundary,
                                                    initializer::PHAREDict const& data,
@@ -423,15 +418,6 @@ private:
                                      "hybrid model.");
         else
         {
-            if (!data.contains("populations"))
-                throw std::runtime_error("BoundaryFactory: DaughtonOpen requires 'populations'.");
-            auto const listed = data["populations"].template to<std::vector<std::string>>();
-            for (auto const& name : listed)
-                if (std::none_of(quantities.populations.begin(), quantities.populations.end(),
-                                 [&](auto const& pop) { return pop.name == name; }))
-                    throw std::runtime_error("BoundaryFactory: DaughtonOpen lists population '"
-                                             + name + "', which the model does not have.");
-
             if (data.contains("B"))
             {
                 auto const B = initializer::parseDimXYZType<double, 3>(data, "B");
@@ -472,14 +458,8 @@ private:
                 options.spaceFilter = cppdict::get_value(data, "space_filter", options.spaceFilter);
 
                 for (auto const& pop : quantities.populations)
-                {
-                    if (std::find(listed.begin(), listed.end(), pop.name) != listed.end())
-                        boundary->template registerParticleCondition<
-                            ParticleBoundaryConditionType::Daughton>(pop.name, pop, options);
-                    else
-                        boundary->template registerParticleCondition<
-                            ParticleBoundaryConditionType::Outflow>(pop.name);
-                }
+                    boundary->template registerParticleCondition<
+                        ParticleBoundaryConditionType::Daughton>(pop.name, pop, options);
             }
         }
     }
