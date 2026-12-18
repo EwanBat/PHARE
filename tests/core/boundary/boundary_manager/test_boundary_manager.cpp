@@ -8,6 +8,7 @@
 
 #include "gtest/gtest.h"
 
+#include <algorithm>
 #include <string>
 
 using namespace PHARE::core;
@@ -96,6 +97,51 @@ TEST(BoundaryManager, hasPriorityPolicyByBoundaryTypes)
             boundary_type& adjacentBoundary = *(bm.getBoundary(loc));
             EXPECT_TRUE(masterBoundary.getType() >= adjacentBoundary.getType());
         }
+    }
+}
+
+TEST(BoundaryManager, hasPriorityPolicyInflowThenDirection)
+{
+    // inflow on x-lower (the lowest direction), outflow everywhere else
+    PHARE::initializer::PHAREDict dict;
+    for (auto const loc : {"xupper", "ylower", "yupper", "zlower", "zupper"})
+        dict[loc]["type"] = static_cast<int>(BoundaryType::Outflow);
+    auto& inflow            = dict["xlower"];
+    inflow["type"]          = static_cast<int>(BoundaryType::SuperMagnetofastInflow);
+    inflow["density"]       = 1.0;
+    inflow["pressure"]      = 1.0;
+    inflow["velocity"]["x"] = 2.0;
+    inflow["velocity"]["y"] = 0.0;
+    inflow["velocity"]["z"] = 0.0;
+    inflow["B"]["x"]        = 1.0;
+    inflow["B"]["y"]        = 0.0;
+    inflow["B"]["z"]        = 0.0;
+
+    boundary_manager_type bm{
+        dict,
+        {},
+        {},
+        {.gamma          = 5. / 3.,
+         .priorityPolicy = boundary_manager_type::PriorityPolicy::InflowThenDirection}};
+
+    for (std::size_t i = 0; i < NUM_3D_EDGES; ++i)
+    {
+        auto const codim2loc = static_cast<Codim2BoundaryLocation>(i);
+        auto const adjacent  = getAdjacentBoundaryLocations(codim2loc);
+        auto const touchesInflow
+            = std::ranges::find(adjacent, BoundaryLocation::XLower) != adjacent.end();
+        // the inflow owns its edges; the others keep the ByDirection master
+        EXPECT_EQ(bm.getMasterBoundaryLocation(codim2loc),
+                  touchesInflow ? BoundaryLocation::XLower : adjacent[1]);
+    }
+    for (std::size_t i = 0; i < NUM_3D_NODES; ++i)
+    {
+        auto const codim3loc = static_cast<Codim3BoundaryLocation>(i);
+        auto const adjacent  = getAdjacentBoundaryLocations(codim3loc);
+        auto const touchesInflow
+            = std::ranges::find(adjacent, BoundaryLocation::XLower) != adjacent.end();
+        EXPECT_EQ(bm.getMasterBoundaryLocation(codim3loc),
+                  touchesInflow ? BoundaryLocation::XLower : adjacent[2]);
     }
 }
 

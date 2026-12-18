@@ -20,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 namespace PHARE::core
 {
@@ -89,6 +90,7 @@ public:
     enum class PriorityPolicy : std::uint8_t {
         ByDirection,
         ByBoundaryType,
+        InflowThenDirection, //!< an inflow face owns the corner, else ByDirection
     };
 
     /**
@@ -225,6 +227,22 @@ private:
                         return boundaryPtr->getType();
                     else
                         throw std::runtime_error("Pointer to boundary is null.");
+                });
+                return *it;
+            }
+
+            case PriorityPolicy::InflowThenDirection: {
+                // the inflow draws its stock in the corner box too; ties: the higher direction
+                auto const isInflow = [&](auto location) {
+                    auto const boundaryPtr = getBoundary(location);
+                    if (!boundaryPtr)
+                        throw std::runtime_error("Pointer to boundary is null.");
+                    auto const type = boundaryPtr->getType();
+                    return type == BoundaryType::SuperMagnetofastHybridInflow
+                           or type == BoundaryType::SuperMagnetofastInflow;
+                };
+                auto it = std::ranges::max_element(locations, {}, [&](auto location) {
+                    return std::pair{isInflow(location), getDirection(location)};
                 });
                 return *it;
             }

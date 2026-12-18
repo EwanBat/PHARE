@@ -113,7 +113,8 @@ public:
             has_bcs ? dict["grid"]["domain_boundaries"] : PHARE::initializer::PHAREDict{},
             scalarQuantities, vectorQuantities,
             typename boundary_manager_type::Options{
-                .populations = boundaryPopulations_(state.ions),
+                .populations    = boundaryPopulations_(state.ions),
+                .priorityPolicy = boundary_manager_type::PriorityPolicy::InflowThenDirection,
             });
     }
 

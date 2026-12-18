@@ -98,11 +98,24 @@ public:
     {
         assertIDsSet_();
 
+        // two passes: the faces that complete their nodes from the inside (outflow) first, then
+        // the inflow deposits its stock (corner boxes included: the inflow owns its corners, see
+        // PriorityPolicy::InflowThenDirection). The other order counts the corner stock twice.
+        for (bool const inflowPass : {false, true})
+            apply_(patch, stage, time, inflowPass);
+    }
+
+private:
+    void apply_(SAMRAI::hier::Patch const& patch, core::ParticleBoundaryStage const stage,
+                double const time, bool const inflowPass)
+    {
         forEachPhysicalBoundaryBox<dimension>(
             patch, ghostWidth_, boundaryManager_, [&](boundary_box_type const& boundaryBox) {
                 auto const condition      = getCondition_(boundaryBox);
                 bool const onRefinedLevel = patch.getPatchLevelNumber() > 0;
-                if (!condition->actsAt(stage)
+                bool const isInflow
+                    = condition->getType() == core::ParticleBoundaryConditionType::Inflow;
+                if (isInflow != inflowPass or !condition->actsAt(stage)
                     or (onRefinedLevel and !condition->actsOnRefinedLevels()))
                     return;
 
@@ -120,7 +133,6 @@ public:
             });
     }
 
-private:
     void assertIDsSet_() const
     {
         assert(particlesId_ >= 0 && densityId_ >= 0 && fluxId_ >= 0
