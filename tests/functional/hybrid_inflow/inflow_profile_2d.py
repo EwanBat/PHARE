@@ -91,7 +91,7 @@ def setup(case, order):
         dl=(DL, DL),
         interp_order=order,
         hyper_resistivity=0.001,
-        domain_boundaries={"xlower": inflow, "xupper": {"type": "open"}},
+        domain_boundaries={"xlower": inflow, "xupper": {"type": "outflow"}},
         diag_options={
             "format": "phareh5",
             "options": {"dir": diag, "mode": "overwrite"},
@@ -197,7 +197,7 @@ def check_pulse(run, ts):
         centres[t] = float(np.sum(x[window] * excess) / np.sum(excess))
     speed = (centres[2.5] - centres[2.0]) / 0.5
     n0 = total_particles(run, 0.0)
-    t_in = 2.6  # the pulse is inside (centre x = 3.2), far from the open face
+    t_in = 2.6  # the pulse is inside (centre x = 3.2), far from the outflow face
     gained = total_particles(run, t_in) - n0
     expected = LY * V0 * 0.5 * 0.25 * np.sqrt(np.pi)
     print(

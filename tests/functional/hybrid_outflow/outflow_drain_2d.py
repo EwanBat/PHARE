@@ -61,7 +61,7 @@ def setup():
         dl=DL,
         interp_order=1,
         hyper_resistivity=0.01,
-        domain_boundaries={"xlower": {"type": "open"}, "xupper": {"type": "open"}},
+        domain_boundaries={"xlower": {"type": "outflow"}, "xupper": {"type": "outflow"}},
         diag_options={"format": "phareh5", "options": {"dir": OUT, "mode": "overwrite"}},
     )
 

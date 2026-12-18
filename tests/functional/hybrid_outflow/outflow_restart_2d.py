@@ -49,8 +49,8 @@ def simulation(diag_dir, restart_options):
         resistivity=0.001,
         hyper_resistivity=0.005,
         domain_boundaries={
-            "xlower": {"type": "open"},
-            "xupper": {"type": "open", "damping_layer": dict(LAYER)},
+            "xlower": {"type": "outflow"},
+            "xupper": {"type": "outflow", "damping_layer": dict(LAYER)},
         },
         diag_options={"format": "phareh5", "options": {"dir": diag_dir, "mode": "overwrite"}},
         restart_options=restart_options,

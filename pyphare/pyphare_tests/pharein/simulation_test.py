@@ -617,8 +617,8 @@ class TestSimulation(unittest.TestCase):
         domain_boundaries = {}
         for direction, nonperiodic in (("x", nonperiodic_x), ("y", nonperiodic_y)):
             if nonperiodic:
-                domain_boundaries[direction + "lower"] = {"type": "open"}
-                domain_boundaries[direction + "upper"] = {"type": "open"}
+                domain_boundaries[direction + "lower"] = {"type": "outflow"}
+                domain_boundaries[direction + "upper"] = {"type": "outflow"}
         kwargs = dict(
             time_step=0.001,
             final_time=0.01,
@@ -745,7 +745,7 @@ class TestTaggingPopulateDict(unittest.TestCase):
                     "B": list(B),
                     "populations": {"protons": {"density": 1.0, "vth": [0.1] * 3}},
                 },
-                opposite: {"type": "open"},
+                opposite: {"type": "outflow"},
             },
         )
 

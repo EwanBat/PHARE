@@ -65,7 +65,7 @@ def amr_setup(static):
                 "B": [1.0, 0.0, 0.0],
                 "populations": {"protons": {"density": 1.0, "vth": [VTH] * 3}},
             },
-            "xupper": {"type": "open"},
+            "xupper": {"type": "outflow"},
         },
         diag_options={"format": "phareh5", "options": {"dir": diag_dir, "mode": "overwrite"}},
     )

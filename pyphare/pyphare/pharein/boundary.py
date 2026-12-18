@@ -2,10 +2,11 @@
 Boundary-condition resolution and validation for pharein.Simulation.
 
 'domain_boundaries' (the public Simulation constructor option) is a per-location dict:
-  {"xlower": {"type": "open"}, "xupper": {"type": "super-magnetofast-inflow", "density": ..., ...}}
+  {"xlower": {"type": "outflow"}, "xupper": {"type": "super-magnetofast-inflow", "density": ..., ...}}
 
 Each type lists the models that support it (attribute 'models'): super-magnetofast-inflow is MHD
-only, super-magnetofast-hybrid-inflow is hybrid only, open and reflective are both.
+only, super-magnetofast-hybrid-inflow is hybrid only, outflow and reflective are both, open is
+MHD only for now (the hybrid open face is still to come).
 
 Each location dict holds the boundary type and, at the same level, the parameters of that type.
 
@@ -147,15 +148,23 @@ def normalize_mask_layer(location, layer):
 
 @dataclass
 class OpenBoundary(Boundary):
-    """Open face. MHD: zero-gradient. Hybrid: outflow (particles leave, nothing comes back),
-    with an optional damping layer (see normalize_damping_layer). The layer is taken by hybrid
-    open faces only (and later daughton-open); inflow and reflective faces refuse the key, and
-    in a mixed hybrid/MHD run the MHD levels ignore it.
-
-    Hybrid outflow is only valid for a plasma that leaves faster than its fast speed (see
-    warn_hybrid_open_faces_need_super_fast_outflow)."""
+    """Open face. MHD: zero-gradient. Hybrid: refused for now (see resolve_boundaries): the real
+    hybrid open face, where ions also come back in, is not on this branch yet. Use 'outflow'."""
 
     type = "open"
+
+
+@dataclass
+class OutflowBoundary(Boundary):
+    """Outflow face. MHD: zero-gradient (same as open). Hybrid: particles leave, nothing comes
+    back, with an optional damping layer (see normalize_damping_layer). The layer is taken by
+    hybrid outflow faces only; inflow and reflective faces refuse the key, and in a mixed
+    hybrid/MHD run the MHD levels ignore it.
+
+    Hybrid outflow is only valid for a plasma that leaves faster than its fast speed (see
+    warn_hybrid_outflow_faces_need_super_fast_wind)."""
+
+    type = "outflow"
     damping_layer: object = None
     location: InitVar[str] = None
     ndim: InitVar[int] = None
@@ -654,6 +663,12 @@ def resolve_boundaries(ndim, **kwargs):
                 f"Boundary type {boundary_type} is not valid: it should belong to {user_types}"
             )
 
+        if boundary_type == "open" and "HybridModel" in model_options:
+            raise ValueError(
+                f"Boundary type 'open' at '{location}' is not available for the HybridModel yet "
+                f"(the hybrid open face, where ions also come back in, is still to come): use "
+                f"'outflow' (ions leave, none come back; valid for a super-fast wind only)"
+            )
         ctor = _type_to_class[boundary_type]
         if not ctor.models.intersection(model_options):
             raise ValueError(
@@ -937,8 +952,8 @@ def warn_if_damping_layer_unstable(
     return warned
 
 
-def warn_hybrid_open_faces_need_super_fast_outflow(boundaries, model_options):
-    """Warn once when a hybrid run has open faces: outflow sends no ion back, which is only right
+def warn_hybrid_outflow_faces_need_super_fast_wind(boundaries, model_options):
+    """Warn once when a hybrid run has outflow faces: outflow sends no ion back, which is only right
     where the plasma leaves faster than its fast speed, V_n > sqrt(vA² + cs²).
 
     Where it leaves slower (plasma at rest, hot plasma behind a shock), the ions that should come
@@ -955,12 +970,12 @@ def warn_hybrid_open_faces_need_super_fast_outflow(boundaries, model_options):
     locations = [
         location
         for location, bc in (boundaries or {}).items()
-        if isinstance(bc, OpenBoundary)
+        if isinstance(bc, OutflowBoundary)
     ]
     if not locations:
         return False
     warnings.warn(
-        f"hybrid open faces {locations}: ions leave and none come back, which is only valid "
+        f"hybrid outflow faces {locations}: ions leave and none come back, which is only valid "
         f"where the plasma leaves faster than its fast speed, V_n > sqrt(vA² + cs²). Where it "
         f"is slower (plasma at rest, plasma behind a shock), the face drains it: the density "
         f"near the face drops (20-40 % measured) and a thinning wave runs into the box",

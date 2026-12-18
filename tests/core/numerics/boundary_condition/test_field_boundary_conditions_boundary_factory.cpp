@@ -104,12 +104,14 @@ TEST(BoundaryFactory, Reflective)
                     {Vector::rhoV, FBC::Symmetric}}});
 }
 
-TEST(BoundaryFactory, Open)
+TEST(BoundaryFactory, OpenAndOutflow)
 {
-    checkDispatch(BoundaryType::Open, {{{Scalar::rho, FBC::Neumann}, {Scalar::Etot, FBC::Neumann}},
-                                       {{Vector::B, FBC::DivergenceFreeTransverseNeumann},
-                                        {Vector::E, FBC::None},
-                                        {Vector::rhoV, FBC::Neumann}}});
+    // MHD: outflow is the same zero-gradient face as open
+    for (auto const type : {BoundaryType::Open, BoundaryType::Outflow})
+        checkDispatch(type, {{{Scalar::rho, FBC::Neumann}, {Scalar::Etot, FBC::Neumann}},
+                             {{Vector::B, FBC::DivergenceFreeTransverseNeumann},
+                              {Vector::E, FBC::None},
+                              {Vector::rhoV, FBC::Neumann}}});
 }
 
 TEST(BoundaryFactory, SuperMagnetofastInflow)

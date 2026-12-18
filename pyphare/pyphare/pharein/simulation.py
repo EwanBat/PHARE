@@ -800,7 +800,7 @@ def checker(func):
             kwargs["interp_order"],
         )
         boundary.check_damping_layers(kwargs["domain_boundaries"], cells)
-        boundary.warn_hybrid_open_faces_need_super_fast_outflow(
+        boundary.warn_hybrid_outflow_faces_need_super_fast_wind(
             kwargs["domain_boundaries"],
             phare_utilities.listify(kwargs.get("model_options", "HybridModel")),
         )

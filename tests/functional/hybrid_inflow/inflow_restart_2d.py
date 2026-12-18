@@ -75,7 +75,7 @@ def simulation(diag_dir, restart_options, periodic, functions=False, order=1):
             "B": [1.0, 0.0, 0.0],
             "populations": {"protons": {"density": 1.0, "vth": [VTH] * 3}},
         },
-        "xupper": {"type": "open"},
+        "xupper": {"type": "outflow"},
     }
     if functions:
         boundaries["xlower"]["B"] = [1.0, 0.0, face_bz]

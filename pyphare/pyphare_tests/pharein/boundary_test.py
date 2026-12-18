@@ -46,18 +46,33 @@ class TestBoundaryStructural(unittest.TestCase):
                 model_options=["MHDModel"],
             )
 
-    def test_open_and_reflective_supported_by_hybrid_model(self):
+    def test_outflow_and_reflective_supported_by_hybrid_model(self):
         periodicities, resolved = boundary.resolve_boundaries(
             2,
             domain_boundaries={
-                "xlower": {"type": "open"},
+                "xlower": {"type": "outflow"},
                 "xupper": {"type": "reflective"},
             },
             model_options=["HybridModel"],
         )
         self.assertEqual([False, True], periodicities)
-        self.assertIsInstance(resolved["xlower"], boundary.OpenBoundary)
+        self.assertIsInstance(resolved["xlower"], boundary.OutflowBoundary)
         self.assertIsInstance(resolved["xupper"], boundary.ReflectiveBoundary)
+
+    def test_open_refused_when_the_run_has_hybrid_levels(self):
+        # the hybrid open face (ions come back) is still to come: outflow must be asked by name
+        faces = {"xlower": {"type": "open"}, "xupper": {"type": "outflow"}}
+        for models in (["HybridModel"], ["MHDModel", "HybridModel"]):
+            with self.subTest(models=models):
+                with self.assertRaisesRegex(ValueError, "use 'outflow'"):
+                    boundary.resolve_boundaries(
+                        1, domain_boundaries=faces, model_options=models
+                    )
+        _, resolved = boundary.resolve_boundaries(
+            1, domain_boundaries=faces, model_options=["MHDModel"]
+        )
+        self.assertIsInstance(resolved["xlower"], boundary.OpenBoundary)
+        self.assertIsInstance(resolved["xupper"], boundary.OutflowBoundary)
 
     def test_super_magnetofast_inflow_rejected_by_hybrid_model(self):
         with self.assertRaises(ValueError):
@@ -71,7 +86,7 @@ class TestBoundaryStructural(unittest.TestCase):
                         "pressure": 1.0,
                         "B": [0.5, 1.0, 0.0],
                     },
-                    "xupper": {"type": "open"},
+                    "xupper": {"type": "outflow"},
                 },
                 model_options=["HybridModel"],
             )
@@ -100,7 +115,7 @@ class TestBoundaryStructural(unittest.TestCase):
     def _resolve_hybrid(self, bc):
         return boundary.resolve_boundaries(
             1,
-            domain_boundaries={"xlower": bc, "xupper": {"type": "open"}},
+            domain_boundaries={"xlower": bc, "xupper": {"type": "outflow"}},
             model_options=["HybridModel"],
         )[1]
 
@@ -237,7 +252,7 @@ class TestInflowOutflowData(unittest.TestCase):
                 "pressure": 1.0,
                 "B": [0.5, 1.0, 0.0],
             },
-            xupper={"type": "open"},
+            xupper={"type": "outflow"},
         )
         self.assertEqual((2.0, 0.0, 0.0), resolved["xlower"].velocity)
 
@@ -253,7 +268,7 @@ class TestInflowOutflowData(unittest.TestCase):
     def _resolve_inflow_at(self, location, velocity):
         opposite = location[0] + ("upper" if location.endswith("lower") else "lower")
         return self._resolve(
-            **{location: self._inflow(velocity), opposite: {"type": "open"}}
+            **{location: self._inflow(velocity), opposite: {"type": "outflow"}}
         )
 
     def test_inflow_velocity_scalar_at_upper_points_inward(self):
@@ -301,7 +316,7 @@ class TestInflowOutflowData(unittest.TestCase):
                     "pressure": 1.0,
                     "B": 0.5,
                 },
-                xupper={"type": "open"},
+                xupper={"type": "outflow"},
             )
 
     def test_inflow_missing_parameter_raises_keyerror(self):
@@ -313,7 +328,7 @@ class TestInflowOutflowData(unittest.TestCase):
                     "density": 1.0,
                     "B": [0.5, 1.0, 0.0],
                 },
-                xupper={"type": "open"},
+                xupper={"type": "outflow"},
             )
 
     def test_inflow_unknown_parameter_rejected(self):
@@ -327,7 +342,7 @@ class TestInflowOutflowData(unittest.TestCase):
                     "B": [0.5, 1.0, 0.0],
                     "temperature": 1.0,
                 },
-                xupper={"type": "open"},
+                xupper={"type": "outflow"},
             )
 
     def test_callable_inflow_value_rejected(self):
@@ -340,14 +355,14 @@ class TestInflowOutflowData(unittest.TestCase):
                     "pressure": 1.0,
                     "B": [lambda x, y, t: 0.5, 1.0, 0.0],
                 },
-                xupper={"type": "open"},
+                xupper={"type": "outflow"},
             )
 
     def test_parameter_rejected_on_parameterless_type(self):
         with self.assertRaises(ValueError):
             self._resolve(
-                xlower={"type": "open", "density": 1.0},
-                xupper={"type": "open"},
+                xlower={"type": "outflow", "density": 1.0},
+                xupper={"type": "outflow"},
             )
 
 
@@ -374,7 +389,7 @@ class TestSuperMagnetofastHybridInflowInputs(unittest.TestCase):
         bc.update(bc_overrides)
         return boundary.resolve_boundaries(
             2,
-            domain_boundaries={location: bc, self._opposite(location): {"type": "open"}},
+            domain_boundaries={location: bc, self._opposite(location): {"type": "outflow"}},
             model_options=["HybridModel"],
         )[1][location]
 
@@ -474,7 +489,7 @@ class TestInflowFunctions(unittest.TestCase):
         opposite = location[0] + ("upper" if location.endswith("lower") else "lower")
         return boundary.resolve_boundaries(
             2,
-            domain_boundaries={location: bc, opposite: {"type": "open"}},
+            domain_boundaries={location: bc, opposite: {"type": "outflow"}},
             model_options=["HybridModel"],
         )[1][location]
 
@@ -645,7 +660,7 @@ class TestSuperMagnetofastHybridInflowSimulationChecks(unittest.TestCase):
                     "B": [1.0, 0.0, 0.0],
                     "populations": {"protons": {"density": 1.0, "vth": [vth] * 3}},
                 },
-                "xupper": {"type": "open"},
+                "xupper": {"type": "outflow"},
             },
         )
 
@@ -656,7 +671,7 @@ class TestSuperMagnetofastHybridInflowSimulationChecks(unittest.TestCase):
     def test_a_slow_wind_does_not_warn(self):
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            warnings.filterwarnings("ignore", message="hybrid open faces")
+            warnings.filterwarnings("ignore", message="hybrid outflow faces")
             self._simulation(velocity=5.0, vth=1.0)
 
 
@@ -677,7 +692,7 @@ def _sim(boundaries):
 
 
 class TestDampingLayer(unittest.TestCase):
-    """'damping_layer' of a hybrid open face: Ohm's law raises η and ν near the face."""
+    """'damping_layer' of a hybrid outflow face: Ohm's law raises η and ν near the face."""
 
     @staticmethod
     def _resolve(layer, model="HybridModel", location="xupper"):
@@ -685,13 +700,13 @@ class TestDampingLayer(unittest.TestCase):
         return boundary.resolve_boundaries(
             2,
             domain_boundaries={
-                location: {"type": "open", "damping_layer": layer},
-                other: {"type": "open"},
+                location: {"type": "outflow", "damping_layer": layer},
+                other: {"type": "outflow"},
             },
             model_options=[model],
         )[1]
 
-    def test_open_face_takes_a_layer_and_fills_the_defaults(self):
+    def test_outflow_face_takes_a_layer_and_fills_the_defaults(self):
         resolved = self._resolve({"thickness": 10, "nu_max": 0.1})
         self.assertEqual(
             {"thickness": 10, "eta_max": 0.0, "nu_max": 0.1},
@@ -722,7 +737,7 @@ class TestDampingLayer(unittest.TestCase):
 
     def test_layers_for_ohm_are_lengths_from_the_domain_origin(self):
         resolved = self._resolve({"thickness": 10, "eta_max": 0.2, "nu_max": 0.3})
-        resolved["xlower"] = boundary.OpenBoundary(
+        resolved["xlower"] = boundary.OutflowBoundary(
             damping_layer={"thickness": 4, "nu_max": 0.5}, location="xlower"
         )
         sim = _sim(resolved)
@@ -779,31 +794,31 @@ class TestDampingLayer(unittest.TestCase):
         # η: 0.5 at dt 0.0001: 0.00125, fine
         self.assertFalse(warned({"thickness": 10, "eta_max": 0.5}, 0.0001, [0.2, 0.2]))
 
-    def test_hybrid_open_faces_warn_once_for_super_fast_outflow(self):
+    def test_hybrid_outflow_faces_warn_once_for_super_fast_wind(self):
         def warned(resolved, model_options):
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
-                out = boundary.warn_hybrid_open_faces_need_super_fast_outflow(
+                out = boundary.warn_hybrid_outflow_faces_need_super_fast_wind(
                     resolved, model_options
                 )
             messages = [str(w.message) for w in caught if "fast speed" in str(w.message)]
             self.assertEqual(len(messages), int(out))
             return messages
 
-        two_open = self._resolve({"thickness": 4, "eta_max": 0.1})
-        two_open["xlower"] = boundary.OpenBoundary(location="xlower")
-        messages = warned(two_open, ["HybridModel"])
+        two_outflow = self._resolve({"thickness": 4, "eta_max": 0.1})
+        two_outflow["xlower"] = boundary.OutflowBoundary(location="xlower")
+        messages = warned(two_outflow, ["HybridModel"])
         self.assertEqual(1, len(messages))
         self.assertIn("'xlower'", messages[0])
         self.assertIn("'xupper'", messages[0])
-        self.assertEqual(1, len(warned(two_open, ["MHDModel", "HybridModel"])))
-        self.assertEqual([], warned(two_open, ["MHDModel"]))
+        self.assertEqual(1, len(warned(two_outflow, ["MHDModel", "HybridModel"])))
+        self.assertEqual([], warned(two_outflow, ["MHDModel"]))
         _, periodic = boundary.resolve_boundaries(2)
         self.assertEqual([], warned(periodic, ["HybridModel"]))
 
     def _two_layers(self, lower_cells, upper_cells):
         resolved = self._resolve({"thickness": upper_cells, "nu_max": 0.1})
-        resolved["xlower"] = boundary.OpenBoundary(
+        resolved["xlower"] = boundary.OutflowBoundary(
             damping_layer={"thickness": lower_cells, "nu_max": 0.1}, location="xlower"
         )
         return resolved
@@ -834,7 +849,7 @@ class TestMaskLayer(unittest.TestCase):
             )
         return boundary.resolve_boundaries(
             2,
-            domain_boundaries={location: bc, other: {"type": "open"}},
+            domain_boundaries={location: bc, other: {"type": "outflow"}},
             model_options=["HybridModel"],
         )[1]
 
@@ -856,14 +871,14 @@ class TestMaskLayer(unittest.TestCase):
                     "B": [1.0, 0.0, 0.0],
                     "populations": {"protons": {"density": 1.0, "vth": [0.3, 0.3, 0.3]}},
                 },
-                "xupper": {"type": "open"},
+                "xupper": {"type": "outflow"},
             },
             model_options=["HybridModel"],
         )[1]
         self.assertIsNone(resolved["xlower"].mask_layer)
 
     def test_other_faces_refuse_the_key(self):
-        for btype in ("open", "reflective"):
+        for btype in ("outflow", "reflective"):
             with self.subTest(btype=btype):
                 with self.assertRaises(ValueError):
                     self._resolve({"thickness": 10}, btype=btype)
@@ -930,7 +945,7 @@ class TestMaskLayer(unittest.TestCase):
                     },
                     "mask_layer": {"thickness": 5, "ions": True},
                 },
-                "xupper": {"type": "open"},
+                "xupper": {"type": "outflow"},
             },
             model_options=["HybridModel"],
         )[1]

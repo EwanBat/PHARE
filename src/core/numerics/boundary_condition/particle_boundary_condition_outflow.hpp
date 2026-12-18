@@ -12,7 +12,7 @@
 namespace PHARE::core
 {
 /**
- * @brief Particle boundary condition for an outflow boundary (hybrid side of the "open" type):
+ * @brief Particle boundary condition for an outflow boundary (hybrid side of the "outflow" type):
  * particles leave, nothing comes back.
  *
  * Leavers. The condition does not touch the particles. The ion updater already does the work at
@@ -47,8 +47,8 @@ namespace PHARE::core
  * On a refined level too: the face nodes are completed after the level ghost particles are
  * deposited (SolverPPC::moveIons_), so their part of a cut node is scaled as well.
  *
- * Not done here: the momentum tensor (deposited elsewhere, for diagnostics). The damping layer near the face is on the field
- * side: DampingLayer in core/numerics/ohm/ohm.hpp.
+ * Not done here: the momentum tensor (deposited elsewhere, for diagnostics). The damping layer near
+ * the face is on the field side: DampingLayer in core/numerics/ohm/ohm.hpp.
  */
 template<typename ParticleArrayT, typename FieldT, typename GridLayoutT>
 class ParticleBoundaryConditionOutflow

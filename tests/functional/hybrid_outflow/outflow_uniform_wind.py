@@ -5,7 +5,7 @@ Quasi-1D (2D, 10 cells in y, periodic: PHARE needs >= 10), root level, MPI.
 
         y ┤ periodic (10 cells)
  inflow   │ ─► n = 1, V ─►  ─►  ─►  ─►  ─►  ─►  ─►     outflow
- x-lower  │ ─►  ─►  ─►  ─►  ─►  ─►  ─►  ─►  ─►  ─►     x-upper ("open")
+ x-lower  │ ─►  ─►  ─►  ─►  ─►  ─►  ─►  ─►  ─►  ─►     x-upper ("outflow")
           └────────────────────────────────────────── x
           0                                         Lx = 32
 
@@ -89,7 +89,7 @@ def parse():
 def setup(args):
     V = args.velocity
     out = f"phare_outputs/hybrid_outflow_uniform_wind_V{V:g}{args.tag}"
-    outflow = {"type": "open"}
+    outflow = {"type": "outflow"}
     if args.layer_nu > 0:
         outflow["damping_layer"] = {"thickness": 10, "nu_max": args.layer_nu}
     faces = {
@@ -103,7 +103,7 @@ def setup(args):
             "xupper": outflow,
         },
         "periodic": {},
-        "outout": {"xlower": {"type": "open"}, "xupper": {"type": "open"}},
+        "outout": {"xlower": {"type": "outflow"}, "xupper": {"type": "outflow"}},
     }[args.faces]
     sim = ph.Simulation(
         smallest_patch_size=10,

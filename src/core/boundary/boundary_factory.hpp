@@ -94,6 +94,7 @@ public:
                 register_inflow_conditions_(boundary, dict, quantities, gamma);
                 break;
             case BoundaryType::Open: register_open_conditions_(boundary, quantities); break;
+            case BoundaryType::Outflow: register_outflow_conditions_(boundary, quantities); break;
             case BoundaryType::SuperMagnetofastHybridInflow:
                 register_super_magnetofast_hybrid_inflow_conditions_(boundary, dict, quantities);
                 break;
@@ -179,9 +180,9 @@ private:
         }
     }
 
-    /** @brief Register boundary conditions to make an open boundary */
-    static void register_open_conditions_(boundary_ptr_type& boundary,
-                                          _model_menu_type const& quantities)
+    /** @brief Register boundary conditions to make an outflow boundary. MHD: same as open. */
+    static void register_outflow_conditions_(boundary_ptr_type& boundary,
+                                             _model_menu_type const& quantities)
     {
         if constexpr (IsHybridQuantity<physical_quantity_type>)
         {
@@ -192,6 +193,17 @@ private:
                                     FieldBoundaryConditionType::Neumann>(boundary, quantities);
             register_particles_<ParticleBoundaryConditionType::Outflow>(boundary, quantities);
         }
+        else
+            register_open_conditions_(boundary, quantities);
+    }
+
+    /** @brief Register boundary conditions to make an open boundary (MHD only on this branch) */
+    static void register_open_conditions_(boundary_ptr_type& boundary,
+                                          _model_menu_type const& quantities)
+    {
+        if constexpr (IsHybridQuantity<physical_quantity_type>)
+            throw std::runtime_error(
+                "Open boundary type is not available for the hybrid model yet: use outflow.");
         else if constexpr (!IsMHDQuantity<physical_quantity_type>)
             throw std::runtime_error(
                 "Open boundary type is only supported by the MHD and hybrid models.");

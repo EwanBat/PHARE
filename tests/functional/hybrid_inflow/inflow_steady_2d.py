@@ -20,8 +20,9 @@ initial values next to the face, for the whole run. Too few particles (wrong flu
 (a stock particle counted twice at a seam) show as a density step at the face. div B must stay
 at round-off everywhere, the face cells included.
 
-The open side is not checked: on this branch the particle part of the open rule is not
-written yet, so the density drops there. The half next to the inflow face is far enough from it.
+The outflow side is not checked: the test was written before the outflow particle rule was
+merged, when the density dropped there (to extend to the whole box). The half next to the
+inflow face is far enough from it.
 
 Options (each one is a separate ctest):
     --order 1|2|3          interpolation order (A8; the stock is 1 cell thick at order 1, 2 above)
@@ -32,8 +33,8 @@ Options (each one is a separate ctest):
     --no-seed              no seed: each rank draws its own key base. Counts must stay right on
                            average, the run is just not reproducible (C7)
     --final-time T         stop at T (default 2). The oblique case runs to 0.6: with an oblique
-                           B the open face (no particle rule on this branch, n drops to 0.4
-                           there) blows up at t = 1.15 (kaa, 2026-11-23), far from the inflow face
+                           B the x-upper face (before the outflow merge: no particle rule, n 0.4
+                           there) blew up at t = 1.15 (kaa, 2026-11-23), far from the inflow face
 
 Usage:  mpirun -n 4 python3 inflow_steady_2d.py [options]
 """
@@ -122,7 +123,7 @@ def setup(args):
                 "B": list(B),
                 "populations": {"protons": {"density": 1.0, "vth": [VTH] * 3}},
             },
-            opposite: {"type": "open"},
+            opposite: {"type": "outflow"},
         },
         diag_options={"format": "phareh5", "options": {"dir": diag_dir, "mode": "overwrite"}},
         **kwargs,

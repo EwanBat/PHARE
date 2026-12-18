@@ -23,7 +23,7 @@ shows in N. Noise: 4 streams of about 3800 macro-particles each up to t = 2, so
 sigma(N) = 0.05 for N(0) = 51.2 (0.1 %).
 
 (The budget with a drifting wind, N(t) = N(0) + n u L_y t, needs a wall that keeps its
-particles: the particle part of the reflective and open rules is not written on this branch.)
+particles: the particle part of the reflective rule is not written on this branch.)
 
 A5 (default): to t = 2, the budget at every dump, and n next to both faces.
 A6, --long: to t = 20 (4000 steps), oblique B. At every dump: every value finite, n, |B|, |E|

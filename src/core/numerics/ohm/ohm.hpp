@@ -41,7 +41,7 @@ enum class HyperMode { constant, spatial, count };
  * domain like GridLayout::fieldNodeCoordinates. The ramp starts flat, so the inner edge of the
  * layer reflects little. A point at or beyond the face gets the maximum.
  *
- * Which faces: pyphare accepts a layer on hybrid "open" faces only (and later "daughton-open").
+ * Which faces: pyphare accepts a layer on hybrid "outflow" faces only.
  * It acts in the hybrid Ohm's law only: MHD levels of a mixed run ignore it.
  */
 struct DampingLayer

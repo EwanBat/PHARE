@@ -278,7 +278,7 @@ TEST(SuperMagnetofastHybridInflowFactory, imposesTheMotionalElectricFieldOfEachG
 }
 
 
-TEST(SuperMagnetofastHybridInflowFactory, populationsNotInTheWindGetOpen)
+TEST(SuperMagnetofastHybridInflowFactory, populationsNotInTheWindGetOutflow)
 {
     auto boundary = create(inflowDict());
     auto bc       = boundary->getParticleCondition("beam");
