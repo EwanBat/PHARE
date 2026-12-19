@@ -74,7 +74,11 @@ def setup(case, order):
         },
     }
     if case.startswith("mask"):
-        inflow["mask_layer"] = {"thickness": 12, "strength": 0.01, "ions": True}
+        # mask_amr: the level-1 box starts at the face, and a refined patch must hold the whole
+        # layer along the normal (largest patch 16 fine cells = 8 coarse): 4 coarse cells there;
+        # level 0 sums the 12-cell layer across its patches
+        thickness = 4 if case == "mask_amr" else 12
+        inflow["mask_layer"] = {"thickness": thickness, "strength": 0.01, "ions": True}
     amr = {}
     if case in ("amr", "mask_amr"):
         amr = {

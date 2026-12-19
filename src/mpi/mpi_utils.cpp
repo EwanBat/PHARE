@@ -47,6 +47,13 @@ double min(double const local)
 }
 
 
+void sumInPlace(std::vector<double>& values)
+{
+    MPI_Allreduce(MPI_IN_PLACE, values.data(), static_cast<int>(values.size()), MPI_DOUBLE, MPI_SUM,
+                  MPI_COMM_WORLD);
+}
+
+
 bool any(bool b)
 {
     int global_sum, local_sum = static_cast<int>(b);

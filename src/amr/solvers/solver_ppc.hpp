@@ -23,6 +23,8 @@
 #include "amr/messengers/hybrid_messenger_info.hpp"
 
 #include <SAMRAI/hier/Patch.h>
+#include "SAMRAI/geom/CartesianGridGeometry.h"
+#include "SAMRAI/hier/BlockId.h"
 #include "SAMRAI/hier/PatchLevel.h"
 
 #include <array>
@@ -190,6 +192,57 @@ private:
 
     void average_(level_t& level, HybridModel& model, Messenger& fromCoarser,
                   double const currentTime, double const newTime);
+
+
+    /** the mask of a step on @p B. Level 0 in 2D: one table per layer for the whole level (the
+     *  layer may span several patches along its normal): every patch adds its share, the tables
+     *  are summed over the ranks, every patch applies the same Phi. MPI collective: every rank
+     *  calls it, with or without patches near a face. Refined levels: patch by patch, a patch
+     *  must hold the whole layer (refused otherwise); shortcut: upgrade with a table per level
+     *  when a refined level needs a thinner patch than the layer. */
+    template<typename VecField>
+    void maskB_(level_t& level, HybridModel& model, VecField& B, double const steps,
+                double const time)
+    {
+        if (maskLayers_.empty())
+            return;
+        auto& rm = *model.resourcesManager;
+        if constexpr (dimension == 2)
+            if (level.getLevelNumber() == 0)
+            {
+                using Masks      = core::MaskLayers<dimension>;
+                auto const& geom = dynamic_cast<SAMRAI::geom::CartesianGridGeometry const&>(
+                    *level.getGridGeometry());
+                auto const domain
+                    = level.getPhysicalDomain(SAMRAI::hier::BlockId::zero()).getBoundingBox();
+                auto const period
+                    = level.getGridGeometry()->getPeriodicShift(level.getRatioToLevelZero());
+                for (auto const& layer : maskLayers_.layers) // the same order on every rank
+                {
+                    if (layer.direction >= dimension)
+                        throw std::runtime_error("MaskLayer: a layer along direction 2 in 2D");
+                    auto const d = layer.direction;
+                    auto const t = 1 - d;
+                    auto table   = Masks::curlTable(layer, {domain.lower(0), domain.lower(1)},
+                                                    {domain.upper(0), domain.upper(1)},
+                                                    geom.getDx()[d], period[t] != 0);
+                    for (auto& patch : rm.enumerate(level, B))
+                    {
+                        auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
+                        if (!layer.reaches(layout.AMRBox(), layout.meshSize()))
+                            continue;
+                        Masks::maskDirect(layer, layout, B, steps, time);
+                        Masks::curlContribute(layer, layout, B, steps, time, table);
+                    }
+                    mpi::sumInPlace(table.sum);
+                    for (auto& patch : rm.enumerate(level, B))
+                        Masks::curlApply(layer, amr::layoutFromPatch<GridLayout>(*patch), B, table);
+                }
+                return;
+            }
+        for (auto& patch : rm.enumerate(level, B))
+            maskLayers_(amr::layoutFromPatch<GridLayout>(*patch), B, steps, time);
+    }
 
 
     // the ions are pushed with the reaction of the electron friction (resistive Ohm's law)
@@ -405,12 +458,7 @@ void SolverPPC<HybridModel, AMR_Types>::reflux(IPhysicalModel_t& model, level_t&
     Faraday_t{level, hybridModel}(Bold_, Eavg, B, dt);
 
     // the reflux redoes B from Bold over the whole level: the mask of this step is redone too
-    if (!maskLayers_.empty())
-    {
-        auto& rm = *hybridModel.resourcesManager;
-        for (auto& patch : rm.enumerate(level, B))
-            maskLayers_(amr::layoutFromPatch<GridLayout>(*patch), B, maskLayers_.steps(dt), time);
-    }
+    maskB_(level, hybridModel, B, maskLayers_.steps(dt), time);
 
     hybridMessenger.fillMagneticGhosts(B, level, time);
 }
@@ -610,14 +658,10 @@ void SolverPPC<HybridModel, AMR_Types>::corrector_(level_t& level, HybridModel& 
         faraday(electromag.B, electromagAvg_.E, electromag.B, dt);
         setTime(model.state.electromag.B);
     }
-    if (!maskLayers_.empty())
     {
         // once per step, on the final B (Li et al. 2022 mask at the last field substep)
         PHARE_LOG_SCOPE(1, "SolverPPC::corrector_.mask_layers");
-        auto& rm = *model.resourcesManager;
-        for (auto& patch : rm.enumerate(level, electromag.B))
-            maskLayers_(amr::layoutFromPatch<GridLayout>(*patch), electromag.B,
-                        maskLayers_.steps(newTime - currentTime), newTime);
+        maskB_(level, model, electromag.B, maskLayers_.steps(newTime - currentTime), newTime);
     }
     {
         PHARE_LOG_SCOPE(1, "SolverPPC::corrector_.faraday::schedules");
