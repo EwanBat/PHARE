@@ -25,6 +25,8 @@ from abc import ABC
 from dataclasses import MISSING, InitVar, dataclass, fields
 from inspect import signature
 
+import numpy as np
+
 from ..core import phare_utilities
 
 
@@ -895,6 +897,71 @@ def mask_layers(sim):
             }
         )
     return layers
+
+
+def check_mask_layers_vs_refinement(
+    boundaries, cells, refinement, refinement_boxes, max_nbr_levels, time_stepper, ratio=2
+):
+    """Refuse the set-ups where the mask would stop the run or damp at the wrong rate.
+
+    In 2D and 3D the mask moves the tangential B through a potential summed along the normal
+    from the layer's inner edge, on every level. A refined level that reaches a layer must hold
+    it whole along the normal, from the face to the inner edge (elsewhere along the face it may
+    stop anywhere): otherwise its potential would start at its own end, and its B_n would drift
+    from the coarser level. The run checks it at every step; this refuses the boxes up front.
+
+    - refinement boxes: each level, at its own resolution, row by row along the layer: a row
+      covered on part of the layer only is refused (several boxes may cover a row together);
+    - refinement "tagging": refused for now (tags are made patch by patch and do not follow the
+      layer rows);
+    - a time stepper without a fixed time step: refused (the strength is per level-0 step: a
+      level of step dt applies F^(dt / dt0)).
+    """
+    layers = _layers(boundaries, "mask_layer")
+    if not layers:
+        return
+    if getattr(time_stepper, "time_step", None) is None:
+        raise ValueError(
+            "a mask layer needs a fixed time step: its strength is given per level-0 step"
+        )
+    if refinement == "tagging" and (max_nbr_levels or 1) > 1:
+        raise ValueError(
+            "a mask layer with refinement='tagging' is not available yet: tagged levels may cut "
+            "the layer along its normal; give refinement_boxes that hold the layer whole"
+        )
+    if not refinement_boxes:
+        return
+    ndim = len(cells)
+    for location, _, layer in layers:
+        d = _BOUNDARY_NORMAL_INDEX[location[0]]
+        lower = location.endswith("lower")
+        for level_key, boxes in refinement_boxes.items():
+            level = int(level_key[1:]) + 1  # boxes of key L<i> are level i + 1, in level-i cells
+            scale = ratio**level
+            nd, depth = cells[d] * scale, layer["thickness"] * scale
+            k0 = 0 if lower else nd - depth  # layer cells [k0, k0 + depth) at this level
+            fine = [
+                (np.asarray(b.lower) * ratio, (np.asarray(b.upper) + 1) * ratio - 1)
+                for b in boxes
+            ]
+            # the boxes that reach the layer, and their bounding range along the face
+            reach = [(lo, up) for lo, up in fine if up[d] >= k0 and lo[d] < k0 + depth]
+            if not reach:
+                continue
+            tang = [k for k in range(ndim) if k != d]
+            t0 = [min(lo[k] for lo, _ in reach) for k in tang]
+            t1 = [max(up[k] for _, up in reach) for k in tang]
+            covered = np.zeros([b - a + 1 for a, b in zip(t0, t1)] + [depth], dtype=bool)
+            for lo, up in reach:
+                sl = tuple(slice(lo[k] - a, up[k] - a + 1) for k, a in zip(tang, t0))
+                covered[sl + (slice(max(lo[d], k0) - k0, min(up[d], k0 + depth - 1) - k0 + 1),)] = True
+            partial = covered.any(axis=-1) & ~covered.all(axis=-1)
+            if partial.any():
+                raise ValueError(
+                    f"refinement level {level} cuts the mask layer at '{location}' along its "
+                    f"normal: where a level reaches the layer ({layer['thickness']} cells at "
+                    f"level 0), its boxes must hold it from the face to the inner edge"
+                )
 
 
 def warn_if_damping_layer_unstable(

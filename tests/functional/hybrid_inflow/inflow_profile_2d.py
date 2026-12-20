@@ -74,16 +74,16 @@ def setup(case, order):
         },
     }
     if case.startswith("mask"):
-        # mask_amr: the level-1 box starts at the face, and a refined patch must hold the whole
-        # layer along the normal (largest patch 16 fine cells = 8 coarse): 4 coarse cells there;
-        # level 0 sums the 12-cell layer across its patches
-        thickness = 4 if case == "mask_amr" else 12
-        inflow["mask_layer"] = {"thickness": thickness, "strength": 0.01, "ions": True}
+        # 12 cells: the layer spans several patches on every level (patches of 8-16 cells of
+        # their own level); each level sums it over its patches
+        inflow["mask_layer"] = {"thickness": 12, "strength": 0.01, "ions": True}
     amr = {}
-    if case in ("amr", "mask_amr"):
-        amr = {
-            "refinement_boxes": {"L0": {"B0": [(0, 4), (9, 27)]}}
-        }  # as in inflow_amr_2d
+    if case == "amr":
+        amr = {"refinement_boxes": {"L0": {"B0": [(0, 4), (9, 27)]}}}  # as in inflow_amr_2d
+    if case == "mask_amr":
+        # a refined level that reaches the mask layer must hold it whole along the normal
+        # (x 0..15 > 12 cells); along the face it stops inside the domain (y 4..27)
+        amr = {"refinement_boxes": {"L0": {"B0": [(0, 4), (15, 27)]}}}
     final_time = 3.0 if case == "pulse" else 2.0
     diag = f"phare_outputs/inflow_profile_{case}_o{order}"
     sim = ph.Simulation(

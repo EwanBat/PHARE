@@ -962,5 +962,68 @@ class TestMaskLayer(unittest.TestCase):
             boundary.mask_layers(sim)
 
 
+class TestMaskLayerVsRefinement(unittest.TestCase):
+    """A refined level that reaches a mask layer must hold it whole along the normal."""
+
+    @staticmethod
+    def _boundaries(thickness=6):
+        return boundary.resolve_boundaries(
+            2,
+            domain_boundaries={
+                "xlower": {
+                    "type": "super-magnetofast-hybrid-inflow",
+                    "velocity": 0.5,
+                    "B": [1.0, 0.2, -0.3],
+                    "populations": {"protons": {"density": 1.0, "vth": [0.3, 0.3, 0.3]}},
+                    "mask_layer": {"thickness": thickness},
+                },
+                "xupper": {"type": "outflow"},
+            },
+            model_options=["HybridModel"],
+        )[1]
+
+    @staticmethod
+    def _check(boxes, refinement="boxes", levels=2, time_step=0.01, thickness=6):
+        from types import SimpleNamespace
+
+        from pyphare.core.box import Box
+
+        stepper = SimpleNamespace(time_step=time_step) if time_step else SimpleNamespace()
+        refinement_boxes = (
+            {key: [Box(lo, up) for lo, up in bxs] for key, bxs in boxes.items()} if boxes else None
+        )
+        boundary.check_mask_layers_vs_refinement(
+            TestMaskLayerVsRefinement._boundaries(thickness),
+            (40, 32),
+            refinement,
+            refinement_boxes,
+            levels,
+            stepper,
+        )
+
+    def test_boxes_that_hold_the_layer_or_stay_away_are_accepted(self):
+        self._check({"L0": [((0, 4), (9, 20))]})  # x 0..9 >= 6 cells: holds it
+        self._check({"L0": [((20, 4), (30, 20))]})  # away from the layer
+        self._check({"L0": [((0, 4), (2, 20)), ((3, 4), (8, 20))]})  # two boxes together
+        self._check(None, levels=1)
+
+    def test_boxes_that_cut_the_layer_are_refused(self):
+        for boxes in (
+            {"L0": [((0, 4), (3, 20))]},  # stops inside
+            {"L0": [((2, 4), (12, 20))]},  # starts inside
+            {"L0": [((0, 4), (9, 20))], "L1": [((0, 10), (7, 20))]},  # level 2 stops inside
+        ):
+            with self.subTest(boxes=boxes):
+                with self.assertRaises(ValueError):
+                    self._check(boxes, levels=len(boxes) + 1)
+
+    def test_tagging_and_adaptive_steps_are_refused(self):
+        with self.assertRaises(ValueError):
+            self._check(None, refinement="tagging", levels=2)
+        with self.assertRaises(ValueError):
+            self._check(None, time_step=None, levels=1)
+        self._check(None, refinement="tagging", levels=1)  # tagging without levels: fine
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -31,8 +31,10 @@ Layout_t<dim> makeLayout()
 {
     if constexpr (dim == 1)
         return {{{0.1}}, {{50}}, {0.}};
-    else
+    else if constexpr (dim == 2)
         return {{{0.1, 0.2}}, {{50, 40}}, {0., 0.}};
+    else
+        return {{{0.1, 0.2, 0.25}}, {{24, 16, 12}}, {0., 0., 0.}};
 }
 
 constexpr std::array<double, 3> B0{1.0, 0.2, -0.3};
@@ -669,13 +671,17 @@ void maskLevel(Masks2 const& masks, std::vector<std::unique_ptr<SubPatch>>& patc
     for (auto const& layer : masks.layers)
     {
         auto const d = layer.direction;
-        auto table = Masks2::curlTable(layer, {0, 0}, {49, 39}, d == 0 ? 0.1 : 0.2, periodicAlongT);
+        auto const t = 1 - d;
+        std::array<bool, 2> periodic{};
+        periodic[t] = periodicAlongT;
+        auto table  = Masks2::curlTable(layer, {0, 0}, {49, 39}, d == 0 ? 0.1 : 0.2, periodic);
         for (auto& p : patches)
         {
             Masks2::maskDirect(layer, p->layout, p->B, 1., 0.);
             Masks2::curlContribute(layer, p->layout, p->B, 1., 0., table);
         }
         // (the MPI sum: one table here)
+        Masks2::checkCoverage(layer, table, "test level");
         for (auto& p : patches)
             Masks2::curlApply(layer, p->layout, p->B, table);
     }
@@ -783,4 +789,204 @@ TEST(MaskLayer, periodicAlongTheFaceBothCopiesOfTheEndNodeGetTheSameChange2D)
     }
     for (std::size_t i = 0; i < patches.size(); ++i)
         EXPECT_LT(worstDivBChange(before[i], divB(patches[i]->layout, patches[i]->B)), 1e-13);
+}
+
+
+
+// --- a fine level that stops along t inside the domain (its edge row has one writer only) ------
+TEST(MaskLayer, aLevelThatStopsAlongTheFaceGivesTheOnePatchResultOnItsEdge2D)
+{
+    // x-lower layer 24 cells; the "level" covers y in [0, 19] only, in two patches along y. Its
+    // top node row (y = 20) is held by one patch: it must get the same Phi as a single patch
+    // covering x [0, 49] x y [0, 19]
+    Masks2 const masks{{MaskLayer<2>{0, true, 0.0, 2.4, 0.3, uniformProfiles<2>(B0)}}};
+    SubPatch ref{{0, 0}, {49, 19}};
+    fillXY(ref.layout, ref.B);
+    masks(ref.layout, ref.B);
+
+    std::vector<std::unique_ptr<SubPatch>> patches;
+    patches.push_back(std::make_unique<SubPatch>(std::array{0, 0}, std::array{49, 9}));
+    patches.push_back(std::make_unique<SubPatch>(std::array{0, 10}, std::array{49, 19}));
+    for (auto& p : patches)
+        fillXY(p->layout, p->B);
+    maskLevel(masks, patches);
+
+    for (auto& p : patches)
+        for (auto const c : {Component::X, Component::Y, Component::Z})
+            p->layout.evalOnBox(p->B(c), [&](auto const&... ijk) {
+                std::array<std::uint32_t, 2> const l{static_cast<std::uint32_t>(ijk)...};
+                auto const dy = static_cast<std::uint32_t>(p->layout.AMRBox().lower[1]);
+                EXPECT_EQ(ref.B(c)(l[0], l[1] + dy), p->B(c)(ijk...))
+                    << "component " << static_cast<int>(c);
+            });
+}
+
+
+TEST(MaskLayer, aLevelThatCutsTheLayerAlongItsNormalIsRefused2D)
+{
+    // a 24-cell layer, a level holding only x in [0, 9]: rows covered on part of the layer
+    Masks2 const masks{{MaskLayer<2>{0, true, 0.0, 2.4, 0.3, uniformProfiles<2>(B0)}}};
+    std::vector<std::unique_ptr<SubPatch>> patches;
+    patches.push_back(std::make_unique<SubPatch>(std::array{0, 0}, std::array{9, 39}));
+    fillXY(patches[0]->layout, patches[0]->B);
+    EXPECT_THROW(maskLevel(masks, patches), std::runtime_error);
+}
+
+
+// --- 3D: two potentials, one per tangential direction ------------------------------------------
+namespace
+{
+using Masks3 = MaskLayers<3>;
+
+// 24 x 16 x 12 cells of 0.1 x 0.2 x 0.25: [0, 2.4] x [0, 3.2] x [0, 3]
+struct Patch3
+{
+    Layout_t<3> layout;
+    UsableVecField<3> B;
+    Patch3(std::array<int, 3> lo, std::array<int, 3> up)
+        : layout{{{0.1, 0.2, 0.25}},
+                 {{static_cast<std::uint32_t>(up[0] - lo[0] + 1),
+                   static_cast<std::uint32_t>(up[1] - lo[1] + 1),
+                   static_cast<std::uint32_t>(up[2] - lo[2] + 1)}},
+                 {lo[0] * 0.1, lo[1] * 0.2, lo[2] * 0.25},
+                 Box<int, 3>{{lo[0], lo[1], lo[2]}, {up[0], up[1], up[2]}}}
+        , B{"B", layout, HybridQuantity::Vector::B}
+    {
+        for (auto const c : {Component::X, Component::Y, Component::Z})
+        {
+            auto const ic = static_cast<std::size_t>(c);
+            auto& Bc      = B(c);
+            layout.evalOnGhostBox(Bc, [&](auto const&... ijk) {
+                auto const x
+                    = layout.fieldNodeCoordinates(Bc, layout.localToAMR(Point{ijk...}.as_signed()));
+                Bc(ijk...) = B0[ic]
+                             + 0.3 * std::sin(2. * x[0] + 0.7 * ic) * std::cos(1.3 * x[1])
+                                   * std::cos(0.9 * x[2] + 0.2 * ic)
+                             + 0.05 * x[1] - 0.04 * x[2];
+            });
+        }
+    }
+};
+
+std::vector<double> divB3(Patch3& p)
+{
+    auto& L        = p.layout;
+    auto const dl  = L.meshSize();
+    auto const box = L.AMRBox();
+    std::array<std::uint32_t, 3> P, Q;
+    for (std::size_t k = 0; k < 3; ++k)
+    {
+        P[k] = L.physicalStartIndex(QtyCentering::primal, static_cast<Direction>(k));
+        Q[k] = L.physicalStartIndex(QtyCentering::dual, static_cast<Direction>(k));
+    }
+    auto& Bx = p.B(Component::X);
+    auto& By = p.B(Component::Y);
+    auto& Bz = p.B(Component::Z);
+    std::vector<double> out;
+    for (std::uint32_t i = 0; i <= static_cast<std::uint32_t>(box.upper[0] - box.lower[0]); ++i)
+        for (std::uint32_t j = 0; j <= static_cast<std::uint32_t>(box.upper[1] - box.lower[1]); ++j)
+            for (std::uint32_t k = 0; k <= static_cast<std::uint32_t>(box.upper[2] - box.lower[2]);
+                 ++k)
+                out.push_back(
+                    (Bx(P[0] + i + 1, Q[1] + j, Q[2] + k) - Bx(P[0] + i, Q[1] + j, Q[2] + k))
+                        / dl[0]
+                    + (By(Q[0] + i, P[1] + j + 1, Q[2] + k) - By(Q[0] + i, P[1] + j, Q[2] + k))
+                          / dl[1]
+                    + (Bz(Q[0] + i, Q[1] + j, P[2] + k + 1) - Bz(Q[0] + i, Q[1] + j, P[2] + k))
+                          / dl[2]);
+    return out;
+}
+
+void maskLevel3(Masks3 const& masks, std::vector<std::unique_ptr<Patch3>>& patches)
+{
+    double const dls[3] = {0.1, 0.2, 0.25};
+    for (auto const& layer : masks.layers)
+    {
+        auto table = Masks3::curlTable(layer, {0, 0, 0}, {23, 15, 11}, dls[layer.direction], {});
+        for (auto& p : patches)
+            Masks3::curlContribute(layer, p->layout, p->B, 1., 0., table);
+        Masks3::checkCoverage(layer, table, "test level");
+        for (auto& p : patches)
+            Masks3::curlApply(layer, p->layout, p->B, table);
+    }
+}
+} // namespace
+
+
+TEST(MaskLayer, theMaskKeepsDivBToRoundOff3D)
+{
+    // every normal, lower and upper faces, strength 0.5, 200 steps on one patch
+    double const ends[3] = {2.4, 3.2, 3.0};
+    for (std::size_t const d : {0u, 1u, 2u})
+        for (bool const lower : {true, false})
+        {
+            Patch3 p{{0, 0, 0}, {23, 15, 11}};
+            auto const before = divB3(p);
+            Masks3 const masks{
+                {MaskLayer<3>{d, lower, lower ? 0.0 : ends[d], 1.0, 0.5, uniformProfiles<3>(B0)}}};
+            for (int i = 0; i < 200; ++i)
+                masks(p.layout, p.B);
+            EXPECT_LT(worstDivBChange(before, divB3(p)), 1e-12)
+                << "normal " << d << (lower ? " lower" : " upper");
+        }
+}
+
+
+TEST(MaskLayer, bothTangentialComponentsGetTheOldMaskIn3D)
+{
+    // y-lower face: B_x and B_z (tangential) get exactly B0 + F (B - B0); B_y is free
+    Patch3 p{{0, 0, 0}, {23, 15, 11}};
+    Patch3 ref{{0, 0, 0}, {23, 15, 11}};
+    MaskLayer<3> const layer{1, true, 0.0, 1.2, 0.3, uniformProfiles<3>(B0)};
+    Masks3{{layer}}(p.layout, p.B);
+    for (auto const c : {Component::X, Component::Z})
+    {
+        auto const ic = static_cast<std::size_t>(c);
+        auto& Bc      = p.B(c);
+        p.layout.evalOnBox(Bc, [&](auto const&... ijk) {
+            auto const x
+                = p.layout.fieldNodeCoordinates(Bc, p.layout.localToAMR(Point{ijk...}.as_signed()));
+            double const F = layer.factor(x[1]);
+            EXPECT_NEAR(B0[ic] + F * (ref.B(c)(ijk...) - B0[ic]), Bc(ijk...), 1e-13)
+                << "component " << ic;
+        });
+    }
+}
+
+
+TEST(MaskLayer, aLayerOverSeveralPatchesGivesTheOnePatchResultBitForBit3D)
+{
+    // z-upper layer 1.5 = 6 cells (patches of 4 cells along z), x-lower layer 0.8 = 8 cells
+    // (patches of 12 along x), patches also cut along y: 2 x 2 x 3 patches
+    Masks3 const masks{{MaskLayer<3>{2, false, 3.0, 1.5, 0.3, uniformProfiles<3>(B0)},
+                        MaskLayer<3>{0, true, 0.0, 0.8, 0.2, uniformProfiles<3>(B0)}}};
+    Patch3 big{{0, 0, 0}, {23, 15, 11}};
+    masks(big.layout, big.B);
+
+    std::vector<std::unique_ptr<Patch3>> patches;
+    for (auto const [x0, x1] : {std::pair{0, 11}, std::pair{12, 23}})
+        for (auto const [y0, y1] : {std::pair{0, 6}, std::pair{7, 15}})
+            for (auto const [z0, z1] : {std::pair{0, 3}, std::pair{4, 7}, std::pair{8, 11}})
+                patches.push_back(
+                    std::make_unique<Patch3>(std::array{x0, y0, z0}, std::array{x1, y1, z1}));
+    std::vector<std::vector<double>> before;
+    for (auto& p : patches)
+        before.push_back(divB3(*p));
+    maskLevel3(masks, patches);
+
+    for (std::size_t i = 0; i < patches.size(); ++i)
+    {
+        auto& p        = *patches[i];
+        auto const off = p.layout.AMRBox().lower;
+        for (auto const c : {Component::X, Component::Y, Component::Z})
+            p.layout.evalOnBox(p.B(c), [&](auto const&... ijk) {
+                std::array<std::uint32_t, 3> const l{static_cast<std::uint32_t>(ijk)...};
+                EXPECT_EQ(big.B(c)(l[0] + static_cast<std::uint32_t>(off[0]),
+                                   l[1] + static_cast<std::uint32_t>(off[1]),
+                                   l[2] + static_cast<std::uint32_t>(off[2])),
+                          p.B(c)(ijk...))
+                    << "patch " << i << " component " << static_cast<int>(c);
+            });
+        EXPECT_LT(worstDivBChange(before[i], divB3(p)), 1e-12) << "patch " << i;
+    }
 }

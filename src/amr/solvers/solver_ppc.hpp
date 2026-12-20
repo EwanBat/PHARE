@@ -194,12 +194,12 @@ private:
                   double const currentTime, double const newTime);
 
 
-    /** the mask of a step on @p B. Level 0 in 2D: one table per layer for the whole level (the
-     *  layer may span several patches along its normal): every patch adds its share, the tables
-     *  are summed over the ranks, every patch applies the same Phi. MPI collective: every rank
-     *  calls it, with or without patches near a face. Refined levels: patch by patch, a patch
-     *  must hold the whole layer (refused otherwise); shortcut: upgrade with a table per level
-     *  when a refined level needs a thinner patch than the layer. */
+    /** the mask of a step on @p B. 2D and 3D, every level: one table per layer for the whole
+     *  level (the layer may span several patches along its normal): every patch adds its share,
+     *  the tables are summed over the ranks, the coverage is checked (a level that cuts the layer
+     *  along its normal is refused, on every rank together), every patch applies the same Phi.
+     *  MPI collective: every rank calls it, with or without patches near a face. 1D: patch by
+     *  patch (no potential). */
     template<typename VecField>
     void maskB_(level_t& level, HybridModel& model, VecField& B, double const steps,
                 double const time)
@@ -207,41 +207,52 @@ private:
         if (maskLayers_.empty())
             return;
         auto& rm = *model.resourcesManager;
-        if constexpr (dimension == 2)
-            if (level.getLevelNumber() == 0)
+        if constexpr (dimension == 1)
+        {
+            for (auto& patch : rm.enumerate(level, B))
+                maskLayers_(amr::layoutFromPatch<GridLayout>(*patch), B, steps, time);
+        }
+        else
+        {
+            using Masks      = core::MaskLayers<dimension>;
+            auto const& geom = dynamic_cast<SAMRAI::geom::CartesianGridGeometry const&>(
+                *level.getGridGeometry());
+            auto const domain
+                = level.getPhysicalDomain(SAMRAI::hier::BlockId::zero()).getBoundingBox();
+            auto const ratio  = level.getRatioToLevelZero();
+            auto const period = level.getGridGeometry()->getPeriodicShift(ratio);
+            std::array<int, dimension> lo, up;
+            std::array<bool, dimension> periodic;
+            for (std::size_t k = 0; k < dimension; ++k)
             {
-                using Masks      = core::MaskLayers<dimension>;
-                auto const& geom = dynamic_cast<SAMRAI::geom::CartesianGridGeometry const&>(
-                    *level.getGridGeometry());
-                auto const domain
-                    = level.getPhysicalDomain(SAMRAI::hier::BlockId::zero()).getBoundingBox();
-                auto const period
-                    = level.getGridGeometry()->getPeriodicShift(level.getRatioToLevelZero());
-                for (auto const& layer : maskLayers_.layers) // the same order on every rank
-                {
-                    if (layer.direction >= dimension)
-                        throw std::runtime_error("MaskLayer: a layer along direction 2 in 2D");
-                    auto const d = layer.direction;
-                    auto const t = 1 - d;
-                    auto table   = Masks::curlTable(layer, {domain.lower(0), domain.lower(1)},
-                                                    {domain.upper(0), domain.upper(1)},
-                                                    geom.getDx()[d], period[t] != 0);
-                    for (auto& patch : rm.enumerate(level, B))
-                    {
-                        auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
-                        if (!layer.reaches(layout.AMRBox(), layout.meshSize()))
-                            continue;
-                        Masks::maskDirect(layer, layout, B, steps, time);
-                        Masks::curlContribute(layer, layout, B, steps, time, table);
-                    }
-                    mpi::sumInPlace(table.sum);
-                    for (auto& patch : rm.enumerate(level, B))
-                        Masks::curlApply(layer, amr::layoutFromPatch<GridLayout>(*patch), B, table);
-                }
-                return;
+                lo[k]       = domain.lower(k);
+                up[k]       = domain.upper(k);
+                periodic[k] = period[k] != 0;
             }
-        for (auto& patch : rm.enumerate(level, B))
-            maskLayers_(amr::layoutFromPatch<GridLayout>(*patch), B, steps, time);
+            for (auto const& layer : maskLayers_.layers) // the same order on every rank
+            {
+                if (layer.direction >= dimension)
+                    throw std::runtime_error("MaskLayer: a layer along a direction the run does "
+                                             "not have");
+                auto const d = layer.direction;
+                // the level's mesh size, from level-wide data: a rank may hold no patch here
+                double const dlNormal = geom.getDx()[d] / ratio[d];
+                auto table            = Masks::curlTable(layer, lo, up, dlNormal, periodic);
+                for (auto& patch : rm.enumerate(level, B))
+                {
+                    auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
+                    if (!layer.reaches(layout.AMRBox(), layout.meshSize()))
+                        continue;
+                    Masks::maskDirect(layer, layout, B, steps, time);
+                    Masks::curlContribute(layer, layout, B, steps, time, table);
+                }
+                mpi::sumInPlace(table.buf);
+                Masks::checkCoverage(layer, table,
+                                     "level " + std::to_string(level.getLevelNumber()));
+                for (auto& patch : rm.enumerate(level, B))
+                    Masks::curlApply(layer, amr::layoutFromPatch<GridLayout>(*patch), B, table);
+            }
+        }
     }
 
 

@@ -831,6 +831,15 @@ def checker(func):
             kwargs["refinement_boxes"] = None
             kwargs["tagging_threshold"] = kwargs.get("tagging_threshold", 0.1)
 
+        boundary.check_mask_layers_vs_refinement(
+            kwargs["domain_boundaries"],
+            cells,
+            kwargs["refinement"],
+            kwargs["refinement_boxes"],
+            kwargs["max_nbr_levels"],
+            time_stepper,
+        )
+
         kwargs["resistivity"] = check_resistivity(**kwargs)
 
         nu, hyper_mode = check_hyper_resistivity(**kwargs)
