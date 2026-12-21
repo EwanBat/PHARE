@@ -177,9 +177,26 @@ TEST(SuperMagnetofastHybridInflowFactory, registersTheFieldConditions)
 }
 
 
+// the E that the boundary imposes in the ghosts of the lower face
+void expectMotionalEInTheGhosts(PHAREDict const& dict, std::array<double, 3> const& B)
+{
+    expectTheGhostsOfEToHold(create(dict), motionalE(chargeVelocity(), B));
+}
+
+
 TEST(SuperMagnetofastHybridInflowFactory, imposesTheMotionalElectricFieldInTheGhosts)
 {
-    expectTheGhostsOfEToHold(create(inflowDict()), motionalE(chargeVelocity(), faceB));
+    expectMotionalEInTheGhosts(inflowDict(), faceB);
+}
+
+
+// the B of the face is the evolved field: the wind crosses the total one
+TEST(SuperMagnetofastHybridInflowFactory, theMotionalElectricFieldIsThatOfTheTotalMagneticField)
+{
+    auto dict = inflowDict();
+    addVector(dict, "external_B", {-0.6, 0.25, 2.0});
+
+    expectMotionalEInTheGhosts(dict, {1.0 - 0.6, 0.4 + 0.25, 0.7 + 2.0});
 }
 
 
