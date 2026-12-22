@@ -741,6 +741,10 @@ void _debug_log_move_ions(auto& level, auto& model)
 
     for (auto& patch : rm.enumerate(level, model.state.ions))
     {
+        // at a physical face the pushable ones also hold the inflow stock, the old ones do not
+        if (patch->getPatchGeometry()->getTouchesRegularBoundary())
+            continue;
+
         for (auto& pop : model.state.ions)
         {
             nbrLevelGhostOldParticles += pop.levelGhostParticlesOld().size();
