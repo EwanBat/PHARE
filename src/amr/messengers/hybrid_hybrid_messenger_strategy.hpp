@@ -426,13 +426,20 @@ namespace amr
             PHARE_LOG_SCOPE(1, "HybridHybridMessengerStrategy::applyParticleBoundaryConditions");
 
             assert(partBoundaryStrats_.size() == ions.size());
+            auto const levelNumber = level.getLevelNumber();
             for (auto& patch : level)
+            {
+                auto const* const ownership
+                    = levelNumber == rootLevelNumber
+                          ? nullptr
+                          : &levelGhostOwnership_.at(levelNumber).at(patch->getGlobalId());
                 for (std::size_t i = 0; i < ions.size(); ++i)
                 {
                     // the strategies were made in the order of the populations
                     assert(partBoundaryStrats_[i]->populationName() == ions[i].name());
-                    partBoundaryStrats_[i]->apply(*patch, stage, time);
+                    partBoundaryStrats_[i]->apply(*patch, stage, time, ownership);
                 }
+            }
         }
 
 

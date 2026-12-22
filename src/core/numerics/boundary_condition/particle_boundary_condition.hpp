@@ -3,6 +3,7 @@
 
 #include "core/boundary/boundary_defs.hpp"
 #include "core/data/vecfield/vecfield.hpp"
+#include "core/numerics/moments/level_ghost_ownership.hpp"
 #include "core/utilities/box/box.hpp"
 #include "core/utilities/point/point.hpp"
 #include "core/def.hpp"
@@ -95,6 +96,9 @@ enum class ParticleBoundaryStage : int {
  *
  * In a direction where the whole box is beyond the patch (the normal of a face, or both normals
  * of a corner box), nothing is cut. In the other directions, the box is cut to the patch.
+ *
+ * Root level only. On a refined level, no neighbour stands beyond the edge of the level: the stock
+ * cells there are shared out by LevelGhostOwnership, like the level ghost cells.
  *
  * Same-level patches that overlap (non-owned cells) are not handled: on the root level they do
  * not happen in practice.
@@ -234,6 +238,9 @@ struct ParticleBoundaryData
     ParticleArrayT& levelGhostParticles; //!< on the root level: the stock beyond the faces
     FieldT& density;                     //!< particle density of the population
     VecFieldT& flux;                     //!< flux of the population
+
+    //! refined levels: the ghost cells this patch deposits. Null on the root level
+    LevelGhostOwnership<ParticleArrayT::dimension> const* levelGhostOwnership = nullptr;
 };
 
 

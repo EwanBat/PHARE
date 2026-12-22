@@ -150,9 +150,12 @@ struct InflowMoments2D : testing::Test
         ParticleArrayT domain, patchGhost, stock;
     };
 
+    //! set by the refined level tests: the ghost cells the patch deposits
+    LevelGhostOwnership<2> const* ownership = nullptr;
+
     data_type dataOf(Arrays& a, Moments& m)
     {
-        return data_type{a.domain, a.patchGhost, a.stock, *(&m.rho), m.F};
+        return data_type{a.domain, a.patchGhost, a.stock, *(&m.rho), m.F, ownership};
     }
 
     void apply(ParticleBoundaryStage stage, Arrays& a, Moments& m, double const t = time)
@@ -359,6 +362,44 @@ TEST_F(InflowMoments2D, momentsDepositsTheDensityAndTheFluxOfTheWind)
     EXPECT_NEAR(density * cells * 1., sum(moments.F[0]), 3. * sigma);
     EXPECT_NEAR(0., sum(moments.F[1]), 3. * sigma);
     EXPECT_NEAR(0., sum(moments.F[2]), 3. * sigma);
+}
+
+// refined level: beyond the edge of the level, no same-level neighbour deposits the stock, so the
+// patch that owns those cells does. Cut to the patch as on the root level, the node where the edge
+// of the level meets the face would get 1/4 of its density from the stock instead of 1/2.
+TEST_F(InflowMoments2D, onARefinedLevelTheStockCellsBeyondTheLevelEdgeAreDepositedOnce)
+{
+    using Neighbours = std::vector<std::pair<Box<int, 2>, int>>;
+    auto const sumOfRho = [&](Neighbours const& neighbours, bool const predicted) {
+        auto const owned = makeLevelGhostOwnership(layout.AMRBox(), 1, neighbours, 1);
+        ownership        = &owned;
+        Arrays arrays{particleBox};
+        Moments moments{layout};
+        apply(predicted ? ParticleBoundaryStage::PredictedRefill : ParticleBoundaryStage::Init,
+              arrays, moments);
+        apply(predicted ? ParticleBoundaryStage::PredictedMoments : ParticleBoundaryStage::Moments,
+              arrays, moments);
+        ownership = nullptr;
+
+        double s = 0.;
+        for (std::size_t i = 0; i < moments.rho.size(); ++i)
+            s += moments.rho.data()[i];
+        return s;
+    };
+
+    // the weights of a particle sum to 1: the sum over the nodes counts the cells deposited
+    int const nx = nCellsX2D, ny = nCellsY2D;
+    Neighbours const below{{Box<int, 2>{{0, -ny}, {nx - 1, -1}}, 0}};
+    Neighbours const above{{Box<int, 2>{{0, ny}, {nx - 1, 2 * ny - 1}}, 2}};
+    for (bool const predicted : {false, true})
+    {
+        // alone on its level: its own rows and one more at each end
+        EXPECT_NEAR(density * (ny + 2), sumOfRho({}, predicted), 1e-10);
+        // the patch below comes first: it deposits the rows y = -1 and y = 0 they share
+        EXPECT_NEAR(density * ny, sumOfRho(below, predicted), 1e-10);
+        // this patch comes first: it deposits the rows y = ny - 1 and y = ny they share
+        EXPECT_NEAR(density * (ny + 2), sumOfRho(above, predicted), 1e-10);
+    }
 }
 
 

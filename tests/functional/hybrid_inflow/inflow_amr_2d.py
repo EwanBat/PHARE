@@ -14,6 +14,9 @@ x-upper open, y periodic. The box starts with the wind, so n = 1 is the answer a
     the wind carries away (regrids).
     Measured: n on level 1 at its 3 nodes next to the face (mean over y), worst over
     t = 0.1 .. 0.5; target |n - 1| <= 0.08, the bound of the steady test on level 0.
+    --static also: n at the 2 nodes where the edges of level 1 meet the face, mean over the two and
+    t = 0 .. 0.5; target |n - 1| <= 0.1. The stock cell beyond both borders gives 1/4 of n there:
+    0.75-0.8 if no patch deposits it.
     kaa, 2026-12-14: 0.022 (tagging), 0.038 (static). It needs the inflow stock on level 1
     (559643a0) and the split mirror at the face (9617c7d3): without it, 0.185.
     hyper_resistivity is 0.001: 0.01 is unstable on level 1 (dx = 0.1).
@@ -96,7 +99,18 @@ def amr_setup(static):
     return sim, timestamps, diag_dir
 
 
-def amr_check(timestamps, diag_dir):
+def corner_density(hier):
+    """n on level 1 at the nodes where the ends of the level along y meet the face x = 0"""
+    at_face = {}
+    for patch in hier.level(1).patches:
+        if patch.box.lower[0] == 0:
+            values = np.asarray(patch.patch_datas["value"][patch.box])  # domain nodes
+            for j, n in enumerate(values[0]):
+                at_face[patch.box.lower[1] + j] = float(n)
+    return at_face[min(at_face)], at_face[max(at_face)]
+
+
+def amr_check(timestamps, diag_dir, static):
     from pyphare.pharesee.run import Run
 
     run = Run(diag_dir)
@@ -109,12 +123,14 @@ def amr_check(timestamps, diag_dir):
     if lowest != 0:
         raise AssertionError(f"level 1 does not touch the face (lowest x = {lowest})")
     print("\n   t    level 0: n at nodes 0..2        level 1: n at nodes 0..2")
-    worst = 0.0
+    worst, corners = 0.0, []
     for t in timestamps:
         hier = run.GetNi(t)
         _, n0 = profile_along(hier, "value", 0, level=0)
         _, n1 = profile_along(hier, "value", 0, level=1)
         print(f"{t:5.2f}   {n0[0]:.3f} {n0[1]:.3f} {n0[2]:.3f}            {n1[0]:.3f} {n1[1]:.3f} {n1[2]:.3f}")
+        if static:  # by tagging, level 1 leaves the face with the bump
+            corners.append(corner_density(hier))
         if t > 0:
             worst = max(worst, float(np.max(np.abs(n1[:3] - 1.0))))
     print(
@@ -122,6 +138,10 @@ def amr_check(timestamps, diag_dir):
         f"{worst:.3f}, target <= {tolerance}"
     )
     assert worst <= tolerance, "level 1 does not get the wind at the inflow face"
+    if static:
+        n = float(np.mean(corners))
+        print(f"[measured] n where the edges of level 1 meet the face: {n:.3f}, target 1 +- 0.1")
+        assert abs(n - 1) <= 0.1, "the edges of level 1 lack inflow particles at the face"
 
 
 def main():
@@ -131,7 +151,7 @@ def main():
     sim, timestamps, diag_dir = amr_setup(args.static)
     Simulator(sim).run()
     if cpp.mpi_rank() == 0:
-        amr_check(timestamps, diag_dir)
+        amr_check(timestamps, diag_dir, args.static)
 
 
 if __name__ == "__main__":

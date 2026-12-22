@@ -92,9 +92,10 @@ public:
      * @param patch the patch. Nothing happens if it does not touch a physical face.
      * @param stage the moment of the step.
      * @param time the time of the step.
+     * @param ownership refined levels: the ghost cells @p patch deposits. Null on the root level.
      */
     void apply(SAMRAI::hier::Patch const& patch, core::ParticleBoundaryStage const stage,
-               double const time)
+               double const time, core::LevelGhostOwnership<dimension> const* const ownership)
     {
         assertIDsSet_();
 
@@ -102,12 +103,13 @@ public:
         // the inflow deposits its stock (corner boxes included: the inflow owns its corners, see
         // PriorityPolicy::InflowThenDirection). The other order counts the corner stock twice.
         for (bool const inflowPass : {false, true})
-            apply_(patch, stage, time, inflowPass);
+            apply_(patch, stage, time, ownership, inflowPass);
     }
 
 private:
     void apply_(SAMRAI::hier::Patch const& patch, core::ParticleBoundaryStage const stage,
-                double const time, bool const inflowPass)
+                double const time, core::LevelGhostOwnership<dimension> const* const ownership,
+                bool const inflowPass)
     {
         forEachPhysicalBoundaryBox<dimension>(
             patch, ghostWidth_, boundaryManager_, [&](boundary_box_type const& boundaryBox) {
@@ -124,7 +126,7 @@ private:
                 auto flux       = vecfield_data_type::getTensorField(patch, fluxId_);
                 data_type data{particles.domainParticles, particles.patchGhostParticles,
                                particles.levelGhostParticles,
-                               *field_data_type::getField(patch, densityId_), flux};
+                               *field_data_type::getField(patch, densityId_), flux, ownership};
 
                 // from the patch: the layout kept in the data has dx = 1 after a restart (see
                 // FieldRefinePatchStrategy)

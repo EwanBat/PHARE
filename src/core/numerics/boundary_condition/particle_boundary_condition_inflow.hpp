@@ -6,6 +6,7 @@
 #include "core/numerics/boundary_condition/face_profile.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
 #include "core/numerics/interpolator/interpolator.hpp"
+#include "core/numerics/moments/moments.hpp"
 #include "core/utilities/box/box_spans.hpp"
 #include "core/utilities/random.hpp"
 #include "core/def.hpp"
@@ -52,6 +53,10 @@ namespace PHARE::core
  *                       cells. The neighbour drew the same particle (same key), and took it into
  *                       its domain or keeps it in its own front; this copy would be counted twice
  *                       if it came back (see strayBoxes)
+ *
+ * On a refined level, "in front of the patch's own cells" becomes "in the cells the patch owns"
+ * (LevelGhostOwnership): beyond the edge of the level no neighbour deposits the stock, and the node
+ * where that edge meets the face would lack a quarter of its density (2D, order 1).
  *
  * Why a temp stock after the push of copies (domain_only): the real stock is still at the start of
  * the step, so depositing it would mix two times and count twice the particles that came in (the
@@ -163,6 +168,12 @@ public:
 
                 // deposited in place, without a copy: the temp stock has no cell index, so it is
                 // filtered particle by particle
+                if (data.levelGhostOwnership)
+                {
+                    depositOwned(interpolator_, kept->particles, data.density, data.flux,
+                                 gridLayout, *data.levelGhostOwnership);
+                    break;
+                }
                 auto const ownBox = frontOfOwnCells(ghostBox, gridLayout.AMRBox());
                 auto inFront      = kept->particles | std::views::filter([&](auto const& p) {
                                    return isIn(Point<int, Super::dimension>{p.iCell}, ownBox);
@@ -187,10 +198,19 @@ public:
             }
             case ParticleBoundaryStage::Moments:
             {
-                // the stock has a cell index: only the cells of ownBox are visited, copied out
-                auto const ownBox = frontOfOwnCells(ghostBox, gridLayout.AMRBox());
+                // the stock has a cell index: only the cells of the box are visited, copied out
                 toDeposit_.clear();
-                stock.export_particles(ownBox, toDeposit_, [](auto const& p) { return p; });
+                auto const copyOf = [&](auto const& box) {
+                    stock.export_particles(box, toDeposit_, [](auto const& p) { return p; });
+                };
+                if (data.levelGhostOwnership)
+                {
+                    copyOf(ghostBox);
+                    depositOwned(interpolator_, toDeposit_, data.density, data.flux, gridLayout,
+                                 *data.levelGhostOwnership);
+                    break;
+                }
+                copyOf(frontOfOwnCells(ghostBox, gridLayout.AMRBox()));
                 interpolator_(toDeposit_, data.density, data.flux, gridLayout);
                 break;
             }
