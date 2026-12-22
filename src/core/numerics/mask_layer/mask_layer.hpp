@@ -52,10 +52,10 @@ namespace PHARE::core
  * B_n too and keeps the discrete div B to round-off. 1D: B_y, B_z directly (div B does not see
  * them). 2D: B_z directly.
  *
- * Known limit: a wave that varies along the face leaves a B_n on the face, which E = -V x B, imposed
- * there, cannot remove. One Alfven packet (inflow_mask_wave_2d.py, 2026-12-22): up to 85 % of the
- * largest B_y of the wave in the layer, then it fades with the wave, without growth over 18000
- * steps. Not measured with waves that never stop.
+ * Known limit: a wave that varies along the face leaves a B_n on the face, which E = -V x B,
+ * imposed there, cannot remove. One Alfven packet (inflow_mask_wave_2d.py, 2026-12-22): up to 85 %
+ * of the largest B_y of the wave in the layer, then it fades with the wave, without growth over
+ * 18000 steps. Not measured with waves that never stop.
  */
 //! the wind of one ion population at a masked face (n0, V0), for the ion mask
 template<std::size_t dim>

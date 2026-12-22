@@ -95,8 +95,8 @@ void forEachPhysicalBoundaryBox(SAMRAI::hier::Patch const& patch,
             if (!boundary)
                 throw std::runtime_error("Boundary not found.");
 
-            fn(PhysicalBoundaryBox<dim, boundary_type>{phare_box_from<dim>(fillBox),
-                                                       masterLocation, *boundary, codim});
+            fn(PhysicalBoundaryBox<dim, boundary_type>{phare_box_from<dim>(fillBox), masterLocation,
+                                                       *boundary, codim});
         }
     });
 }

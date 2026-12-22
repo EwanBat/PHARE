@@ -74,7 +74,7 @@ public:
     static boundary_ptr_type create(BoundaryLocation location, initializer::PHAREDict const& dict,
                                     scalar_quantity_list_type const& scalars,
                                     vector_quantity_list_type const& vectors,
-                                    double const gamma                              = 0.0,
+                                    double const gamma                                   = 0.0,
                                     std::vector<ParticleBoundaryInfo> const& populations = {})
     {
         BoundaryType const type = cppdict::get_value(dict, "type", BoundaryType::None);
@@ -484,8 +484,8 @@ private:
     /** @brief Register the particle condition @p type, built from @p args, for every population.
      *  Does nothing when the boundary has no particle array type. */
     template<ParticleBoundaryConditionType type, typename... Args>
-    static void register_particles_(boundary_ptr_type& boundary,
-                                    _model_menu_type const& quantities, Args const&... args)
+    static void register_particles_(boundary_ptr_type& boundary, _model_menu_type const& quantities,
+                                    Args const&... args)
     {
         if constexpr (!std::is_void_v<ParticleArrayT>)
         {

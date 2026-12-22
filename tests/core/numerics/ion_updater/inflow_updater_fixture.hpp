@@ -129,13 +129,13 @@ inline PHARE::initializer::PHAREDict makeDict(std::vector<std::string> const& na
 {
     PHARE::initializer::PHAREDict dict;
     dict["simulation"]["algo"]["ion_updater"]["pusher"]["name"] = std::string{"modified_boris"};
-    dict["ions"]["nbrPopulations"]                               = names.size();
+    dict["ions"]["nbrPopulations"]                              = names.size();
     for (std::size_t i = 0; i < names.size(); ++i)
     {
-        auto const key                                          = "pop" + std::to_string(i);
-        dict["ions"][key]["name"]                               = names[i];
-        dict["ions"][key]["mass"]                               = 1.;
-        dict["ions"][key]["particle_initializer"]["charge"]     = 1.;
+        auto const key                                      = "pop" + std::to_string(i);
+        dict["ions"][key]["name"]                           = names[i];
+        dict["ions"][key]["mass"]                           = 1.;
+        dict["ions"][key]["particle_initializer"]["charge"] = 1.;
     }
     return dict;
 }
@@ -194,7 +194,7 @@ Box_t faceGhostBox(Box_t const& box, Face const& face, int const width)
 template<std::size_t interp>
 struct Patch
 {
-    using S = Setup2D<interp>;
+    using S                          = Setup2D<interp>;
     static constexpr std::size_t dim = S::dim;
     static constexpr int mapMargin   = 4; // cell map larger than the ghost box
 
@@ -321,7 +321,7 @@ struct World
     using Stage   = ParticleBoundaryStage;
 
     PHARE::initializer::PHAREDict dict;
-    double dt = 0.01;
+    double dt     = 0.01;
     bool copyPush = true; //!< play the push of copies (domain_only) too, as the solver does
 
     std::vector<std::unique_ptr<Patch_t>> patches;
@@ -379,8 +379,7 @@ struct World
      * that neighbour's domain. Then the patch ghosts are emptied. */
     void exchange()
     {
-        for (std::size_t k = 0; k < dict["ions"]["nbrPopulations"].template to<std::size_t>();
-             ++k)
+        for (std::size_t k = 0; k < dict["ions"]["nbrPopulations"].template to<std::size_t>(); ++k)
         {
             for (auto& to : patches)
                 for (auto& from : patches)
@@ -409,7 +408,8 @@ template<typename Particle>
 void sortParticles(std::vector<Particle>& particles)
 {
     std::sort(particles.begin(), particles.end(), [](auto const& a, auto const& b) {
-        return std::tie(a.iCell, a.delta, a.v, a.weight) < std::tie(b.iCell, b.delta, b.v, b.weight);
+        return std::tie(a.iCell, a.delta, a.v, a.weight)
+               < std::tie(b.iCell, b.delta, b.v, b.weight);
     });
 }
 

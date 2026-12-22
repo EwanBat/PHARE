@@ -147,8 +147,7 @@ public:
                 kept_.clear();
                 drawStock_(stock, ghostBox, gridLayout, time);
                 break;
-            case ParticleBoundaryStage::PredictedRefill:
-            {
+            case ParticleBoundaryStage::PredictedRefill: {
                 // the real stock is still at the start of the step: draw the one of the new time,
                 // in the whole box, in the temp stock, and keep it for the Refill at the same time
                 auto kept = findKept_(ghostBox, gridLayout);
@@ -159,8 +158,7 @@ public:
                 drawStock_(kept->particles, ghostBox, gridLayout, time);
                 break;
             }
-            case ParticleBoundaryStage::PredictedMoments:
-            {
+            case ParticleBoundaryStage::PredictedMoments: {
                 auto const kept = findKept_(ghostBox, gridLayout);
                 if (kept == kept_.end() or kept->time != time)
                     throw std::runtime_error(
@@ -181,8 +179,7 @@ public:
                 interpolator_(inFront, data.density, data.flux, gridLayout);
                 break;
             }
-            case ParticleBoundaryStage::Refill:
-            {
+            case ParticleBoundaryStage::Refill: {
                 stock.erase_in(ghostBox); // visits only the cells of ghostBox
                 auto const kept = findKept_(ghostBox, gridLayout);
                 if (kept != kept_.end() and kept->time == time)
@@ -195,8 +192,7 @@ public:
                     drawStock_(stock, ghostBox, gridLayout, time);
                 break;
             }
-            case ParticleBoundaryStage::Moments:
-            {
+            case ParticleBoundaryStage::Moments: {
                 // the stock has a cell index: only the cells of the box are visited, copied out
                 toDeposit_.clear();
                 auto const copyOf = [&](auto const& box) {
@@ -226,9 +222,8 @@ public:
     }
 
 private:
-    using particle_type = ParticleArrayT::value_type;
-    using interpolator_type
-        = Interpolator<Super::dimension, GridLayoutT::options.interp_order>;
+    using particle_type     = ParticleArrayT::value_type;
+    using interpolator_type = Interpolator<Super::dimension, GridLayoutT::options.interp_order>;
 
     /** @brief Draw, in every cell of @p box, the Maxwellian of the inflow plasma there at
      * @p time, into @p stock (a ParticleArray or a std::vector of particles).

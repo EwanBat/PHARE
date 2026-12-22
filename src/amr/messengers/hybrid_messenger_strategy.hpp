@@ -122,8 +122,7 @@ namespace amr
         virtual void fillDensityBorders(IonsT& ions, level_t& level, double const fillTime) = 0;
 
         // apply the particle boundary conditions that act at this moment of the step
-        virtual void applyParticleBoundaryConditions(IonsT& ions, level_t& level,
-                                                     double const time,
+        virtual void applyParticleBoundaryConditions(IonsT& ions, level_t& level, double const time,
                                                      core::ParticleBoundaryStage const stage)
             = 0;
 

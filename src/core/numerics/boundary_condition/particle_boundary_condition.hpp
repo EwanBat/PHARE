@@ -62,7 +62,7 @@ enum class ParticleBoundaryConditionType : int {
  *     Refill          redraw the stock (from  -                       -
  *                     the temp stock)
  *     Moments         deposit the stock       complete the face nodes make rho and F symmetric
- *     Leavers         erase the strays        -                       mirror leavers, give them back
+ *     Leavers         erase the strays        -                       mirror leavers, give back
  *
  * The "stock" is the set of particles kept in the ghost cells beyond the face. The "strays" are
  * stock particles that the real push took into a neighbour's cells (see strayBoxes): for inflow,
@@ -108,8 +108,8 @@ NO_DISCARD Box<int, dim> frontOfOwnCells(Box<int, dim> ghostBox, Box<int, dim> c
 {
     for (std::size_t d = 0; d < dim; ++d)
     {
-        bool const overlaps = ghostBox.upper[d] >= domainBox.lower[d]
-                              and ghostBox.lower[d] <= domainBox.upper[d];
+        bool const overlaps
+            = ghostBox.upper[d] >= domainBox.lower[d] and ghostBox.lower[d] <= domainBox.upper[d];
         if (overlaps)
         {
             ghostBox.lower[d] = std::max(ghostBox.lower[d], domainBox.lower[d]);
@@ -260,12 +260,12 @@ class IParticleBoundaryCondition
 public:
     static constexpr std::size_t dimension = GridLayoutT::dimension;
 
-    using particle_array_type = ParticleArrayT;
-    using field_type          = FieldT;
-    using grid_layout_type    = GridLayoutT;
+    using particle_array_type    = ParticleArrayT;
+    using field_type             = FieldT;
+    using grid_layout_type       = GridLayoutT;
     using physical_quantity_type = decltype(GridLayoutT::options.field_options)::Quantity;
     using vector_field_type      = VecField<FieldT, physical_quantity_type>;
-    using data_type = ParticleBoundaryData<ParticleArrayT, FieldT, vector_field_type>;
+    using data_type              = ParticleBoundaryData<ParticleArrayT, FieldT, vector_field_type>;
 
     virtual ~IParticleBoundaryCondition() = default;
 

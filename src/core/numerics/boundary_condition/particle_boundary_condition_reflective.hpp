@@ -26,7 +26,8 @@ public:
     bool actsAt(ParticleBoundaryStage const stage) const override
     {
         return stage == ParticleBoundaryStage::PredictedMoments
-               or stage == ParticleBoundaryStage::Moments or stage == ParticleBoundaryStage::Leavers;
+               or stage == ParticleBoundaryStage::Moments
+               or stage == ParticleBoundaryStage::Leavers;
     }
 
     ParticleBoundaryConditionType getType() const override
@@ -35,9 +36,8 @@ public:
     }
 
     void apply(ParticleBoundaryStage const stage, data_type& /*data*/,
-               BoundaryLocation const /*location*/,
-               Box<int, Super::dimension> const& /*ghostBox*/, GridLayoutT const& /*gridLayout*/,
-               double const /*time*/) override
+               BoundaryLocation const /*location*/, Box<int, Super::dimension> const& /*ghostBox*/,
+               GridLayoutT const& /*gridLayout*/, double const /*time*/) override
     {
         switch (stage)
         {

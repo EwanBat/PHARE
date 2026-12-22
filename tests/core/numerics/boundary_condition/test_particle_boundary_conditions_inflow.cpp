@@ -113,7 +113,7 @@ struct InflowMoments2D : testing::Test
     using InflowT        = ParticleBoundaryConditionInflow<ParticleArrayT, Field2D, GridLayout2D>;
     using data_type      = InflowT::data_type;
 
-    static constexpr double density = 2.;
+    static constexpr double density    = 2.;
     static constexpr std::uint32_t ppc = 50;
     static constexpr double time       = 0.37;
 
@@ -369,7 +369,7 @@ TEST_F(InflowMoments2D, momentsDepositsTheDensityAndTheFluxOfTheWind)
 // of the level meets the face would get 1/4 of its density from the stock instead of 1/2.
 TEST_F(InflowMoments2D, onARefinedLevelTheStockCellsBeyondTheLevelEdgeAreDepositedOnce)
 {
-    using Neighbours = std::vector<std::pair<Box<int, 2>, int>>;
+    using Neighbours    = std::vector<std::pair<Box<int, 2>, int>>;
     auto const sumOfRho = [&](Neighbours const& neighbours, bool const predicted) {
         auto const owned = makeLevelGhostOwnership(layout.AMRBox(), 1, neighbours, 1);
         ownership        = &owned;
@@ -460,8 +460,8 @@ TEST(InflowKeyedDraws, sameKeySameParticlesAnyOtherKeyOtherParticles)
 // velocities would then run silently.
 TEST(InflowConstructor, refusesAWindWithoutMeaning)
 {
-    using InflowT  = ParticleBoundaryConditionInflow<ParticleArray<2>, Field2D, GridLayout2D>;
-    auto const pop = ParticleBoundaryInfo{"protons", 10, 42};
+    using InflowT    = ParticleBoundaryConditionInflow<ParticleArray<2>, Field2D, GridLayout2D>;
+    auto const pop   = ParticleBoundaryInfo{"protons", 10, 42};
     double const nan = std::numeric_limits<double>::quiet_NaN();
     double const inf = std::numeric_limits<double>::infinity();
     std::array<double, 3> const V{1., 0., 0.}, vth{.3, .3, .3};
