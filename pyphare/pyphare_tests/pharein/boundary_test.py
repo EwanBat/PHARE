@@ -794,6 +794,28 @@ class TestDampingLayer(unittest.TestCase):
         # η: 0.5 at dt 0.0001: 0.00125, fine
         self.assertFalse(warned({"thickness": 10, "eta_max": 0.5}, 0.0001, [0.2, 0.2]))
 
+    def test_inflow_faces_that_meet_with_different_populations_warn(self):
+        def warned(**faces):
+            resolved = {
+                location: boundary.SuperMagnetofastHybridInflowBoundary(
+                    velocity=[1.0, 1.0, 0.0],
+                    B=[0.0, 0.0, 1.0],
+                    populations={n: {"density": 1.0, "vth": [0.1] * 3} for n in names},
+                    location=location,
+                    ndim=2,
+                )
+                for location, names in faces.items()
+            }
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                out = boundary.warn_inflow_faces_meet_with_different_populations(resolved)
+            self.assertEqual(out, any("do not send the same" in str(w.message) for w in caught))
+            return out
+
+        self.assertTrue(warned(xlower=["protons"], ylower=["protons", "alphas"]))
+        self.assertFalse(warned(xlower=["protons"], ylower=["protons"]))
+        self.assertFalse(warned(xlower=["protons"]))
+
     def test_hybrid_outflow_faces_warn_once_for_super_fast_wind(self):
         def warned(resolved, model_options):
             with warnings.catch_warnings(record=True) as caught:

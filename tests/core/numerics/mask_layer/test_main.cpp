@@ -654,6 +654,15 @@ struct SubPatch
     }
 };
 
+template<std::size_t dim>
+auto boxesOf(auto const& patches)
+{
+    std::vector<Box<int, dim>> boxes;
+    for (auto const& p : patches)
+        boxes.push_back(p->layout.AMRBox());
+    return boxes;
+}
+
 // the 50 x 40 domain of makeLayout<2>, cut in 3 x 2 patches (x: 10 | 10 | 30 cells, y: 20 | 20)
 std::vector<std::unique_ptr<SubPatch>> sixPatches()
 {
@@ -674,14 +683,15 @@ void maskLevel(Masks2 const& masks, std::vector<std::unique_ptr<SubPatch>>& patc
         auto const t = 1 - d;
         std::array<bool, 2> periodic{};
         periodic[t] = periodicAlongT;
-        auto table  = Masks2::curlTable(layer, {0, 0}, {49, 39}, d == 0 ? 0.1 : 0.2, periodic);
+        auto table  = Masks2::levelTable(layer, {0, 0}, {49, 39}, d == 0 ? 0.1 : 0.2, periodic,
+                                         boxesOf<2>(patches));
+        Masks2::checkCoverage(layer, table, "test level");
         for (auto& p : patches)
         {
             Masks2::maskDirect(layer, p->layout, p->B, 1., 0.);
             Masks2::curlContribute(layer, p->layout, p->B, 1., 0., table);
         }
         // (the MPI sum: one table here)
-        Masks2::checkCoverage(layer, table, "test level");
         for (auto& p : patches)
             Masks2::curlApply(layer, p->layout, p->B, table);
     }
@@ -822,6 +832,28 @@ TEST(MaskLayer, aLevelThatStopsAlongTheFaceGivesTheOnePatchResultOnItsEdge2D)
 }
 
 
+TEST(MaskLayer, theTableOfALevelCoversOnlyItsPatchesInTheLayer2D)
+{
+    // layer of 24 cells at x = 0, domain 50 x 40, periodic along y
+    MaskLayer<2> const layer{0, true, 0.0, 2.4, 0.3, uniformProfiles<2>(B0)};
+    auto const tableOf = [&](std::vector<Box<int, 2>> const& boxes) {
+        return Masks2::levelTable(layer, {0, 0}, {49, 39}, 0.1, {false, true}, boxes);
+    };
+    // rows 10 .. 19 (11 nodes); the patch beyond the layer does not count
+    auto const part = tableOf({{{0, 10}, {29, 19}}, {{30, 0}, {49, 39}}});
+    EXPECT_EQ(11u * 24u, part.buf.size());
+    EXPECT_FALSE(part.periodic[1]);
+
+    // two patches over the full period: the end node is the first one, held by both
+    auto const full = tableOf({{{0, 0}, {29, 19}}, {{0, 20}, {29, 39}}});
+    EXPECT_EQ(40u * 24u, full.buf.size());
+    EXPECT_EQ(2, full.count[full.sumAt(0, full.row(1, {0, 40}), 0)]);
+    EXPECT_EQ(1, full.count[full.sumAt(0, full.row(1, {0, 5}), 0)]);
+
+    EXPECT_TRUE(tableOf({{{30, 0}, {49, 39}}}).buf.empty());
+}
+
+
 TEST(MaskLayer, aLevelThatCutsTheLayerAlongItsNormalIsRefused2D)
 {
     // a 24-cell layer, a level holding only x in [0, 9]: rows covered on part of the layer
@@ -902,10 +934,11 @@ void maskLevel3(Masks3 const& masks, std::vector<std::unique_ptr<Patch3>>& patch
     double const dls[3] = {0.1, 0.2, 0.25};
     for (auto const& layer : masks.layers)
     {
-        auto table = Masks3::curlTable(layer, {0, 0, 0}, {23, 15, 11}, dls[layer.direction], {});
+        auto table = Masks3::levelTable(layer, {0, 0, 0}, {23, 15, 11}, dls[layer.direction], {},
+                                        boxesOf<3>(patches));
+        Masks3::checkCoverage(layer, table, "test level");
         for (auto& p : patches)
             Masks3::curlContribute(layer, p->layout, p->B, 1., 0., table);
-        Masks3::checkCoverage(layer, table, "test level");
         for (auto& p : patches)
             Masks3::curlApply(layer, p->layout, p->B, table);
     }
@@ -1014,13 +1047,13 @@ TEST(MaskLayer, aFinerLevelWithHalfStepsGetsTheSameDampingAtEveryNode2D)
     for (int step = 0; step < 2; ++step)
     {
         auto const& layer = masks.layers[0];
-        auto table        = Masks2::curlTable(layer, {0, 0}, {99, 79}, 0.05, std::array<bool, 2>{});
+        auto table = Masks2::levelTable(layer, {0, 0}, {99, 79}, 0.05, {}, boxesOf<2>(patches));
+        Masks2::checkCoverage(layer, table, "fine level");
         for (auto& p : patches)
         {
             Masks2::maskDirect(layer, p->layout, p->B, 0.5, 0.);
             Masks2::curlContribute(layer, p->layout, p->B, 0.5, 0., table);
         }
-        Masks2::checkCoverage(layer, table, "fine level");
         for (auto& p : patches)
             Masks2::curlApply(layer, p->layout, p->B, table);
     }

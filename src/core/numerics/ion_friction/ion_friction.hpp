@@ -195,17 +195,36 @@ public:
     {
         auto const* ns = pop.particleDensity().data();
         auto const* ne = ions.chargeDensity().data();
-        for (auto const c : {Component::X, Component::Y, Component::Z})
+        for (std::size_t i = 0; i < pop.particleDensity().size(); ++i)
         {
-            auto const* fs = pop.flux()(c).data();
-            auto const* fq = ions.chargeFlux()(c).data();
-            auto* out      = P(c).data();
-            for (std::size_t i = 0; i < pop.particleDensity().size(); ++i)
+            auto const w = IonDrift::weightAt(ions, i);
+            for (std::size_t c = 0; c < 3; ++c)
             {
-                auto const w = IonDrift::weightAt(ions, i);
-                set_(out[i], ns[i] > 0 ? w * (ne[i] * fs[i] / ns[i] - fq[i]) : 0., push);
+                auto const fs = pop.flux()[c].data()[i];
+                auto const fq = ions.chargeFlux()[c].data()[i];
+                set_(P[c].data()[i], ns[i] > 0 ? w * (ne[i] * fs / ns[i] - fq) : 0., push);
             }
         }
+    }
+
+
+    /* W or a component of P on the nodes beyond a physical face: those of the face (zero
+     * gradient). There the moments are partial (inflow stock) or 0 (outflow, order 1), and the
+     * E point half a cell beyond the face would get half of the friction.
+     */
+    template<typename Field>
+    void extendBeyondFace(Field& f, std::size_t const direction, bool const lower) const
+    {
+        auto const dir = static_cast<Direction>(direction);
+        auto const face
+            = lower ? layout_.physicalStartIndex(f, dir) : layout_.physicalEndIndex(f, dir);
+        layout_.evalOnGhostBox(f, [&](auto const&... ijk) {
+            std::array<std::uint32_t, dimension> at{static_cast<std::uint32_t>(ijk)...};
+            if (lower ? at[direction] >= face : at[direction] <= face)
+                return;
+            at[direction] = face;
+            f(ijk...)     = f(at);
+        });
     }
 
 

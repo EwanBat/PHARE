@@ -260,8 +260,9 @@ struct MaskLayers
      *
      *  The table holds, per s, [row = tangential index: node along s, cell along the other
      *  tangential direction][layer cell along d]: the sum of dl_d dB_s over the patches that hold
-     *  that node, and how many patches did. Every patch writes every node it holds; the tables of
-     *  every rank are summed (the solver: mpi::sumInPlace); Phi uses sum / count. A node held by
+     *  that node (buf), and how many patches do (count). Every patch writes every node it holds;
+     *  buf is summed over the ranks at each step (the solver: mpi::sumInPlace), count comes once
+     *  from the boxes of the level (levelTable); Phi uses sum / count. A node held by
      *  two patches gets (a + a) / 2 = a exactly, and every patch sums the same column in the same
      *  order: the two copies of a patch-border node get the same bits (PHARE never resyncs them).
      *  The count also tells which layer cells a level covers (checkCoverage). */
@@ -272,8 +273,9 @@ struct MaskLayers
         std::array<bool, dim> periodic{};  //!< node up + 1 is node lo along a periodic direction
         int k0 = 0, nC = 0;                //!< layer cells along d: k0 .. k0 + nC - 1
         std::vector<std::size_t> comps{};  //!< the tangential directions s of the run
-        std::vector<std::size_t> offset{}; //!< where comp i starts in buf (sums, then counts)
-        std::vector<double> buf{};         //!< summed as one array over the ranks
+        std::vector<std::size_t> offset{}; //!< where comp i starts in buf and count
+        std::vector<double> buf{};         //!< the sums, one array for the sum over the ranks
+        std::vector<int> count{};          //!< the patches that hold each node of buf
 
         int cells(std::size_t k) const { return up[k] - lo[k] + 1; }
         //! extent of the row index along k for comp s: nodes along s, cells elsewhere
@@ -307,14 +309,10 @@ struct MaskLayers
         {
             return offset[ic] + r * static_cast<std::size_t>(nC) + static_cast<std::size_t>(k - k0);
         }
-        std::size_t countAt(std::size_t ic, std::size_t r, int k) const
-        {
-            return sumAt(ic, r, k) + nRows(comps[ic]) * static_cast<std::size_t>(nC);
-        }
         double value(std::size_t ic, std::size_t r, int k) const
         {
-            double const c = buf[countAt(ic, r, k)];
-            return c > 0. ? buf[sumAt(ic, r, k)] / c : 0.;
+            auto const at = sumAt(ic, r, k);
+            return count[at] > 0 ? buf[at] / count[at] : 0.;
         }
     };
 
@@ -353,13 +351,76 @@ struct MaskLayers
                 table.offset.push_back(table.buf.size());
                 table.comps.push_back(s);
                 table.buf.resize(table.buf.size()
-                                 + 2 * table.nRows(s) * static_cast<std::size_t>(table.nC));
+                                 + table.nRows(s) * static_cast<std::size_t>(table.nC));
             }
+        table.count.resize(table.buf.size());
         return table;
     }
 
-    /** @brief adds dl_d dB_s (and 1 to the count) of every layer B_s node this patch holds, for
-     *  each tangential direction s. dB_s = (F^steps - 1)(B_s - B0_s), B0 read at @p time. */
+    /** @brief the table of @p layer for a level made of the patches @p boxes (all ranks'), counts
+     *  included: over the part of the domain [lo, up] that the patches in the layer cover, so a
+     *  small refined level sums a small table. Empty if no patch reaches the layer. */
+    static CurlTable levelTable(MaskLayer<dim> const& layer, std::array<int, dim> const& lo,
+                                std::array<int, dim> const& up, double const dlNormal,
+                                std::array<bool, dim> periodic,
+                                std::vector<Box<int, dim>> const& boxes)
+    {
+        auto const d             = layer.direction;
+        auto const [first, last] = layerCells(layer, dlNormal);
+        auto from = up, to = lo;
+        bool reached = false;
+        for (auto const& box : boxes)
+            if (box.upper[d] >= first and box.lower[d] <= last)
+            {
+                reached = true;
+                for (std::size_t k = 0; k < dim; ++k)
+                {
+                    from[k] = std::min(from[k], box.lower[k]);
+                    to[k]   = std::max(to[k], box.upper[k]);
+                }
+            }
+        if (!reached)
+            return CurlTable{d};
+        for (std::size_t k = 0; k < dim; ++k) // the end node is the first one on a full turn only
+            periodic[k] = periodic[k] and from[k] == lo[k] and to[k] == up[k];
+
+        auto table = curlTable(layer, from, to, dlNormal, periodic);
+        for (auto const& box : boxes)
+            curlCount(box, table);
+        return table;
+    }
+
+    //! the B_s nodes of @p table that the patch @p box holds, per s: f(ic, s, from, to)
+    template<typename F>
+    static void forEachPatchNodes_(Box<int, dim> const& box, CurlTable const& table, F&& f)
+    {
+        for (std::size_t ic = 0; ic < table.comps.size(); ++ic)
+        {
+            auto const s = table.comps[ic];
+            std::array<int, dim> from, to;
+            for (std::size_t k = 0; k < dim; ++k)
+            {
+                from[k] = box.lower[k];
+                to[k]   = box.upper[k] + (k == s ? 1 : 0); // nodes along s
+            }
+            from[table.d] = std::max(box.lower[table.d], table.k0);
+            to[table.d]   = std::min(box.upper[table.d], table.k0 + table.nC - 1);
+            f(ic, s, from, to);
+        }
+    }
+
+    //! adds the patch @p box to the counts of @p table
+    static void curlCount(Box<int, dim> const& box, CurlTable& table)
+    {
+        forEachPatchNodes_(box, table, [&](auto ic, auto s, auto const& from, auto const& to) {
+            forEachIndex_(from, to, [&](auto const& g) {
+                table.count[table.sumAt(ic, table.row(s, g), g[table.d])] += 1;
+            });
+        });
+    }
+
+    /** @brief adds dl_d dB_s of every layer B_s node this patch holds, for each tangential
+     *  direction s. dB_s = (F^steps - 1)(B_s - B0_s), B0 read at @p time. */
     template<typename GridLayout, typename VecField>
     static void curlContribute(MaskLayer<dim> const& layer, GridLayout const& layout,
                                VecField const& B, double const steps, double const time,
@@ -370,23 +431,16 @@ struct MaskLayers
         auto const dl  = layout.meshSize();
         if (table.nC == 0)
             return;
-        for (std::size_t ic = 0; ic < table.comps.size(); ++ic)
-        {
-            auto const s   = table.comps[ic];
-            auto const& Bs = B(static_cast<Component>(s));
-            std::array<int, dim> from, to;
-            for (std::size_t k = 0; k < dim; ++k)
-            {
-                from[k] = box.lower[k];
-                to[k]   = box.upper[k] + (k == s ? 1 : 0); // nodes along s
-            }
-            from[d] = std::max(box.lower[d], table.k0);
-            to[d]   = std::min(box.upper[d], table.k0 + table.nC - 1);
+        std::vector<double> Fs; // F^steps of each layer cell: it depends on g[d] only
+        for (int k = table.k0; k < table.k0 + table.nC; ++k)
+            Fs.push_back(std::pow(layer.factor((k + 0.5) * dl[d]), steps));
 
+        forEachPatchNodes_(box, table, [&](auto ic, auto s, auto const& from, auto const& to) {
+            auto const& Bs = B(static_cast<Component>(s));
             std::vector<std::array<int, dim>> nodes;
             forEachIndex_(from, to, [&](auto const& g) { nodes.push_back(g); });
             if (nodes.empty())
-                continue;
+                return;
 
             auto const position = [&](std::array<int, dim> const& g, std::size_t k) {
                 return (g[k] + (k == s ? 0. : 0.5)) * dl[k];
@@ -405,19 +459,18 @@ struct MaskLayers
             {
                 auto const& g  = nodes[i];
                 double const b = element_(Bs, localIndex_(layout, g, s));
-                double const F = std::pow(layer.factor(position(g, d)), steps);
+                double const F = Fs[static_cast<std::size_t>(g[d] - table.k0)];
                 double const z = b0s[i];
-                auto const r   = table.row(s, g);
-                table.buf[table.sumAt(ic, r, g[d])] += dl[d] * ((z + F * (b - z)) - b);
-                table.buf[table.countAt(ic, r, g[d])] += 1.;
+                table.buf[table.sumAt(ic, table.row(s, g), g[d])]
+                    += dl[d] * ((z + F * (b - z)) - b);
             }
-        }
+        });
     }
 
     /** @brief refuses a table where a row is covered on part of the layer only: a level (or a
      *  patch, in the one-patch path) that cuts the layer along its normal would pin Phi = 0 at
-     *  its own end instead of the inner edge. Every rank holds the same summed table, so every
-     *  rank throws together. */
+     *  its own end instead of the inner edge. Every rank holds the same counts, so every rank
+     *  throws together. */
     static void checkCoverage(MaskLayer<dim> const& layer, CurlTable const& table,
                               std::string const& where)
     {
@@ -427,7 +480,7 @@ struct MaskLayers
                 bool some = false, all = true;
                 for (int k = table.k0; k < table.k0 + table.nC; ++k)
                 {
-                    bool const covered = table.buf[table.countAt(ic, r, k)] > 0.;
+                    bool const covered = table.count[table.sumAt(ic, r, k)] > 0;
                     some               = some or covered;
                     all                = all and covered;
                 }
@@ -556,8 +609,9 @@ struct MaskLayers
             up[k] = box.upper[k];
         }
         auto table = curlTable(layer, lo, up, layout.meshSize()[layer.direction], {});
-        curlContribute(layer, layout, B, steps, time, table);
+        curlCount(box, table);
         checkCoverage(layer, table, "a patch");
+        curlContribute(layer, layout, B, steps, time, table);
         curlApply(layer, layout, B, table);
     }
 
@@ -684,11 +738,17 @@ public:
                     return (particle.iCell[k] + particle.delta[k]) * dl[k];
                 };
                 // the wind at the masked particles, read once, in the order they are visited
+                // (a uniform wind: one value for all)
+                bool const uniform = wind->density.isUniform() and areUniform(wind->velocity);
                 typename FaceProfile<dim>::points_type points;
-                for (auto const& particle : pop.domainParticles())
-                    if (layer.factor(xOf(particle, d)) < 1.)
-                        for (std::size_t k = 0; k < dim; ++k)
-                            points[k].push_back(xOf(particle, k));
+                if (uniform)
+                    for (auto& x : points)
+                        x.push_back(0.);
+                else
+                    for (auto const& particle : pop.domainParticles())
+                        if (layer.factor(xOf(particle, d)) < 1.)
+                            for (std::size_t k = 0; k < dim; ++k)
+                                points[k].push_back(xOf(particle, k));
                 if (points[0].empty())
                     continue;
                 auto const n0 = wind->density.at(points, time);
@@ -702,7 +762,7 @@ public:
                     double const f = layer.factor(xOf(particle, d));
                     if (!(f < 1.))
                         continue;
-                    auto const i    = iMasked++;
+                    auto const i    = uniform ? 0 : iMasked++;
                     double const F  = std::pow(f, steps);
                     double const np = atParticle(n, particle);
                     if (!(np > 0.))

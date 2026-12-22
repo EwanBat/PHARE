@@ -30,7 +30,7 @@ Options (each one is a separate ctest):
     --oblique              B = (1, 0.5) along the normal and the face, V parallel to B (A7)
     --lb                   load balancing every 20 steps: root patches move between ranks, the
                            stock of a moved patch is drawn again (C6)
-    --no-seed              no seed: each rank draws its own key base. Counts must stay right on
+    --no-seed              no seed: rank 0 draws the key base. Counts must stay right on
                            average, the run is just not reproducible (C7)
     --final-time T         stop at T (default 2). The oblique case runs to 0.6: with an oblique
                            B the x-upper face (before the outflow merge: no particle rule, n 0.4

@@ -14,6 +14,9 @@
 
 #include "initializer/data_provider.hpp"
 
+#include "mpi/mpi_utils.hpp"
+
+#include <random>
 #include <string>
 
 namespace PHARE::solver
@@ -158,7 +161,8 @@ public:
 
 private:
     /** @brief Name, particles per cell, seed and charge of each population, read from its
-     *  particle initializer as ParticleInitializerFactory does, for the boundary conditions. */
+     *  particle initializer as ParticleInitializerFactory does, for the boundary conditions.
+     *  MPI collective without a seed. */
     static std::vector<core::ParticleBoundaryInfo> boundaryPopulations_(Ions const& ions)
     {
         std::vector<core::ParticleBoundaryInfo> populations;
@@ -170,6 +174,12 @@ private:
             std::optional<std::size_t> seed;
             if (info.contains("init") and info["init"].contains("seed"))
                 seed = info["init"]["seed"].template to<std::optional<std::size_t>>();
+            // the same on every rank: two patches draw the same particle beyond a face
+            if (!seed)
+                seed = mpi::all_get_from_rank_0([] {
+                    std::random_device random;
+                    return (std::size_t{random()} << 32) ^ std::size_t{random()};
+                });
 
             // 0 if missing: only an inflow face needs it, and it refuses 0
             std::uint32_t ppc = 0;

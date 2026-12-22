@@ -1019,6 +1019,33 @@ def warn_if_damping_layer_unstable(
     return warned
 
 
+def warn_inflow_faces_meet_with_different_populations(boundaries):
+    """Warn when two hybrid inflow faces that share a corner do not send the same populations: one
+    of them rules the corner, so a population that enters by the other one only is not drawn
+    there, and its density is too low at the corner nodes. Returns True if it warned."""
+    import warnings
+
+    inflows = {
+        location: set(bc.populations)
+        for location, bc in (boundaries or {}).items()
+        if isinstance(bc, SuperMagnetofastHybridInflowBoundary)
+    }
+    pairs = [
+        (a, b)
+        for a in inflows
+        for b in inflows
+        if a[0] < b[0] and inflows[a] != inflows[b]
+    ]
+    for a, b in pairs:
+        warnings.warn(
+            f"inflow faces '{a}' and '{b}' meet but do not send the same populations "
+            f"({sorted(inflows[a])} and {sorted(inflows[b])}): a population sent by one face "
+            f"only may miss particles where they meet, and its density be too low there",
+            stacklevel=2,
+        )
+    return bool(pairs)
+
+
 def warn_hybrid_outflow_faces_need_super_fast_wind(boundaries, model_options):
     """Warn once when a hybrid run has outflow faces: outflow sends no ion back, which is only right
     where the plasma leaves faster than its fast speed, V_n > sqrt(vA² + cs²).

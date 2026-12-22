@@ -434,6 +434,28 @@ TYPED_TEST(IonFrictionTest, EmptyNodesGiveFiniteFields)
 
 
 // the differential drift term of Ohm's law is computed only when the charges differ
+// beyond a face the moment nodes hold no ion (outflow, order 1): the terms of the face are used
+// there, and the E point half a cell beyond the face gets the friction of the inside
+TYPED_TEST(IonFrictionTest, TermsBeyondAFaceAreThoseOfTheFace)
+{
+    auto const beyond = [&](auto const& f, bool const lower, auto const i) {
+        return lower ? i < this->layout.physicalStartIndex(f, Direction::X)
+                     : i > this->layout.physicalEndIndex(f, Direction::X);
+    };
+    for (bool const lower : {true, false})
+    {
+        this->fill(this->W, 0.7);
+        this->layout.evalOnGhostBox(this->W, [&](auto const& i, auto const&... jk) {
+            if (beyond(this->W, lower, i))
+                this->W(i, jk...) = 0.;
+        });
+        this->friction.extendBeyondFace(this->W, 0, lower);
+        this->layout.evalOnGhostBox(this->W,
+                                    [&](auto const&... ijk) { EXPECT_EQ(0.7, this->W(ijk...)); });
+    }
+}
+
+
 TYPED_TEST(IonFrictionTest, IonDriftOnlyWithMixedCharges)
 {
     EXPECT_FALSE(IonDrift::hasMixedCharges(*this->ions({1.})));

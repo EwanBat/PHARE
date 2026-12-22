@@ -311,8 +311,8 @@ TEST_F(InflowMoments2D, refillKeepsOneStockStepAfterStep)
     for (std::size_t step = 1; step <= 10; ++step)
     {
         double const t = step * dt;
-        if (step % 2) // with a PredictedRefill before: its kept stock is used once, a second
-        {             // Refill at the same time draws again (same particles, keyed draws)
+        if (step % 2) // with a PredictedRefill before: its kept stock is used by both Refills
+        {
             apply(ParticleBoundaryStage::PredictedRefill, arrays, moments, t);
             apply(ParticleBoundaryStage::Refill, arrays, moments, t);
         }

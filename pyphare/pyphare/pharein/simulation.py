@@ -804,6 +804,9 @@ def checker(func):
             kwargs["domain_boundaries"],
             phare_utilities.listify(kwargs.get("model_options", "HybridModel")),
         )
+        boundary.warn_inflow_faces_meet_with_different_populations(
+            kwargs["domain_boundaries"]
+        )
         boundary.check_function_winds_enter(kwargs["domain_boundaries"], cells, dl)
 
         kwargs["refined_particle_nbr"] = check_refined_particle_nbr(ndim, **kwargs)

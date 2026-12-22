@@ -190,7 +190,6 @@ public:
                     stock.reserve(stock.size() + kept->particles.size());
                     for (auto const& particle : kept->particles)
                         stock.push_back(particle);
-                    kept->time = std::numeric_limits<double>::quiet_NaN(); // used: never again
                 }
                 else
                     drawStock_(stock, ghostBox, gridLayout, time);
@@ -348,8 +347,8 @@ private:
 
     /** A temp stock drawn by PredictedRefill, deposited by PredictedMoments, used by the Refill
      * of the same box at the same time. One condition serves every patch of its face on this
-     * rank (and a corner box it rules), so it keeps one per ghost box. Refill uses it once (its
-     * time becomes NaN, its memory stays for the next step); Init clears them all. */
+     * rank (and a corner box it rules), so it keeps one per ghost box. A second Refill at the same
+     * time (last substep of a refined level) uses it again; Init clears them all. */
     struct Kept
     {
         Box<int, Super::dimension> box;

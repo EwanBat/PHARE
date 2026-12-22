@@ -25,8 +25,10 @@
 #include <SAMRAI/hier/Patch.h>
 #include "SAMRAI/geom/CartesianGridGeometry.h"
 #include "SAMRAI/hier/BlockId.h"
+#include "SAMRAI/hier/BoxLevel.h"
 #include "SAMRAI/hier/PatchLevel.h"
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <span>
@@ -196,8 +198,8 @@ private:
 
     /** the mask of a step on @p B. 2D and 3D, every level: one table per layer for the whole
      *  level (the layer may span several patches along its normal): every patch adds its share,
-     *  the tables are summed over the ranks, the coverage is checked (a level that cuts the layer
-     *  along its normal is refused, on every rank together), every patch applies the same Phi.
+     *  the tables are summed over the ranks, every patch applies the same Phi. A level that cuts
+     *  the layer along its normal is refused, on every rank together (maskTables_).
      *  MPI collective: every rank calls it, with or without patches near a face. 1D: patch by
      *  patch (no potential). */
     template<typename VecField>
@@ -214,30 +216,15 @@ private:
         }
         else
         {
-            using Masks      = core::MaskLayers<dimension>;
-            auto const& geom = dynamic_cast<SAMRAI::geom::CartesianGridGeometry const&>(
-                *level.getGridGeometry());
-            auto const domain
-                = level.getPhysicalDomain(SAMRAI::hier::BlockId::zero()).getBoundingBox();
-            auto const ratio  = level.getRatioToLevelZero();
-            auto const period = level.getGridGeometry()->getPeriodicShift(ratio);
-            std::array<int, dimension> lo, up;
-            std::array<bool, dimension> periodic;
-            for (std::size_t k = 0; k < dimension; ++k)
+            using Masks  = core::MaskLayers<dimension>;
+            auto& tables = maskTables_(level);
+            for (std::size_t i = 0; i < tables.size(); ++i) // the same order on every rank
             {
-                lo[k]       = domain.lower(k);
-                up[k]       = domain.upper(k);
-                periodic[k] = period[k] != 0;
-            }
-            for (auto const& layer : maskLayers_.layers) // the same order on every rank
-            {
-                if (layer.direction >= dimension)
-                    throw std::runtime_error("MaskLayer: a layer along a direction the run does "
-                                             "not have");
-                auto const d = layer.direction;
-                // the level's mesh size, from level-wide data: a rank may hold no patch here
-                double const dlNormal = geom.getDx()[d] / ratio[d];
-                auto table            = Masks::curlTable(layer, lo, up, dlNormal, periodic);
+                auto const& layer = maskLayers_.layers[i];
+                auto& table       = tables[i];
+                if (table.buf.empty()) // the level does not reach the layer
+                    continue;
+                std::ranges::fill(table.buf, 0.);
                 for (auto& patch : rm.enumerate(level, B))
                 {
                     auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
@@ -247,13 +234,62 @@ private:
                     Masks::curlContribute(layer, layout, B, steps, time, table);
                 }
                 mpi::sumInPlace(table.buf);
-                Masks::checkCoverage(layer, table,
-                                     "level " + std::to_string(level.getLevelNumber()));
                 for (auto& patch : rm.enumerate(level, B))
                     Masks::curlApply(layer, amr::layoutFromPatch<GridLayout>(*patch), B, table);
             }
         }
     }
+
+    using MaskTables = std::vector<typename core::MaskLayers<dimension>::CurlTable>;
+
+    /** the table of each layer on @p level, made (and its coverage checked) once per level: a
+     *  regrid or a load balancing makes a new BoxLevel. Collective when it is made. */
+    MaskTables& maskTables_(level_t const& level)
+    {
+        auto& [boxLevel, tables] = maskTablesOf_[level.getLevelNumber()];
+        if (boxLevel.lock() == level.getBoxLevel())
+            return tables;
+
+        auto const& geom
+            = dynamic_cast<SAMRAI::geom::CartesianGridGeometry const&>(*level.getGridGeometry());
+        auto const domain = level.getPhysicalDomain(SAMRAI::hier::BlockId::zero()).getBoundingBox();
+        auto const ratio  = level.getRatioToLevelZero();
+        auto const period = level.getGridGeometry()->getPeriodicShift(ratio);
+        std::array<int, dimension> lo, up;
+        std::array<bool, dimension> periodic;
+        for (std::size_t k = 0; k < dimension; ++k)
+        {
+            lo[k]       = domain.lower(k);
+            up[k]       = domain.upper(k);
+            periodic[k] = period[k] != 0;
+        }
+        std::vector<core::Box<int, dimension>> boxes;
+        for (auto const& box : level.getBoxLevel()->getGlobalizedVersion().getGlobalBoxes())
+            if (!box.isPeriodicImage())
+                boxes.push_back(amr::phare_box_from<dimension>(box));
+
+        tables.clear();
+        for (auto const& layer : maskLayers_.layers)
+        {
+            if (layer.direction >= dimension)
+                throw std::runtime_error("MaskLayer: a layer along a direction the run does "
+                                         "not have");
+            auto const d = layer.direction;
+            tables.push_back(core::MaskLayers<dimension>::levelTable(
+                layer, lo, up, geom.getDx()[d] / ratio[d], periodic, boxes));
+            core::MaskLayers<dimension>::checkCoverage(
+                layer, tables.back(), "level " + std::to_string(level.getLevelNumber()));
+        }
+        boxLevel = level.getBoxLevel();
+        return tables;
+    }
+
+    struct MaskTablesOfALevel
+    {
+        std::weak_ptr<SAMRAI::hier::BoxLevel> boxLevel; // the level the tables were made for
+        MaskTables tables;
+    };
+    std::unordered_map<int, MaskTablesOfALevel> maskTablesOf_;
 
 
     // the ions are pushed with the reaction of the electron friction (resistive Ohm's law)
@@ -927,6 +963,17 @@ void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, Hy
         auto Ps = std::begin(P);
         for (auto const& pop : ions)
             friction.populationTerm(pop, ions, *Ps++, push);
+
+        // beyond a physical face the moments are partial or 0
+        for (std::size_t d = 0; d < dimension; ++d)
+            for (int const side : {0, 1})
+                if (patch->getPatchGeometry()->getTouchesRegularBoundary(d, side))
+                {
+                    friction.extendBeyondFace(W, d, side == 0);
+                    for (auto& Pk : P)
+                        for (auto& Pc : Pk)
+                            friction.extendBeyondFace(Pc, d, side == 0);
+                }
 
         ionUpdater_.updatePopulations(
             ions,
