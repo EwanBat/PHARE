@@ -643,11 +643,11 @@ struct SubPatch
 {
     Layout_t<2> layout;
     UsableVecField<2> B;
-    SubPatch(std::array<int, 2> lo, std::array<int, 2> up)
-        : layout{{{0.1, 0.2}},
+    SubPatch(std::array<int, 2> lo, std::array<int, 2> up, std::array<double, 2> dl = {0.1, 0.2})
+        : layout{{{dl[0], dl[1]}},
                  {{static_cast<std::uint32_t>(up[0] - lo[0] + 1),
                    static_cast<std::uint32_t>(up[1] - lo[1] + 1)}},
-                 {lo[0] * 0.1, lo[1] * 0.2},
+                 {lo[0] * dl[0], lo[1] * dl[1]},
                  Box<int, 2>{{lo[0], lo[1]}, {up[0], up[1]}}}
         , B{"B", layout, HybridQuantity::Vector::B}
     {
@@ -989,4 +989,52 @@ TEST(MaskLayer, aLayerOverSeveralPatchesGivesTheOnePatchResultBitForBit3D)
             });
         EXPECT_LT(worstDivBChange(before[i], divB3(p)), 1e-12) << "patch " << i;
     }
+}
+
+
+// --- the mask is the same per unit length and per unit time at any mesh size: a level twice
+// finer, with two steps of exponent 1/2, gives every tangential node B0 + F(x) (B - B0) ----------
+TEST(MaskLayer, aFinerLevelWithHalfStepsGetsTheSameDampingAtEveryNode2D)
+{
+    // 100 x 80 cells of 0.05 x 0.1 (the 50 x 40 domain twice finer), in two patches along x so
+    // the 24-cell (coarse) layer = 48 fine cells spans both, through the level table
+    Masks2 const masks{{MaskLayer<2>{0, true, 0.0, 2.4, 0.3, uniformProfiles<2>(B0)}}};
+    auto fine = [](std::array<int, 2> lo, std::array<int, 2> up) {
+        auto p = std::make_unique<SubPatch>(lo, up, std::array{0.05, 0.1});
+        fillXY(p->layout, p->B);
+        return p;
+    };
+    std::vector<std::unique_ptr<SubPatch>> patches;
+    patches.push_back(fine({0, 0}, {29, 79}));
+    patches.push_back(fine({30, 0}, {99, 79}));
+    std::vector<std::unique_ptr<SubPatch>> refs;
+    refs.push_back(fine({0, 0}, {29, 79}));
+    refs.push_back(fine({30, 0}, {99, 79}));
+
+    for (int step = 0; step < 2; ++step)
+    {
+        auto const& layer = masks.layers[0];
+        auto table        = Masks2::curlTable(layer, {0, 0}, {99, 79}, 0.05, std::array<bool, 2>{});
+        for (auto& p : patches)
+        {
+            Masks2::maskDirect(layer, p->layout, p->B, 0.5, 0.);
+            Masks2::curlContribute(layer, p->layout, p->B, 0.5, 0., table);
+        }
+        Masks2::checkCoverage(layer, table, "fine level");
+        for (auto& p : patches)
+            Masks2::curlApply(layer, p->layout, p->B, table);
+    }
+    for (std::size_t i = 0; i < patches.size(); ++i)
+        for (auto const c : {Component::Y, Component::Z}) // the tangential components
+        {
+            auto const ic = static_cast<std::size_t>(c);
+            auto& Bc      = patches[i]->B(c);
+            auto& L       = patches[i]->layout;
+            L.evalOnBox(Bc, [&](auto const&... ijk) {
+                auto const x = L.fieldNodeCoordinates(Bc, L.localToAMR(Point{ijk...}.as_signed()));
+                double const F = masks.layers[0].factor(x[0]);
+                EXPECT_NEAR(B0[ic] + F * (refs[i]->B(c)(ijk...) - B0[ic]), Bc(ijk...), 1e-13)
+                    << "patch " << i << " component " << ic << " x " << x[0];
+            });
+        }
 }

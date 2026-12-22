@@ -44,6 +44,10 @@ if(HighFive AND testMPI)
   phare_mpi_python3_exec(11 4 hybrid_inflow_profile_2d_yprofile_o2 inflow_profile_2d.py ${dir} --case yprofile --order 2)
   phare_mpi_python3_exec(11 4 hybrid_inflow_profile_2d_yprofile_o3 inflow_profile_2d.py ${dir} --case yprofile --order 3)
 
+  # an oblique Alfven wave that goes back to the face: the mask layer must eat it
+  phare_mpi_python3_exec(11 4 hybrid_inflow_mask_wave_2d inflow_mask_wave_2d.py ${dir})
+  phare_mpi_python3_exec(11 4 hybrid_inflow_mask_wave_2d_amr inflow_mask_wave_2d.py ${dir} --refine)
+
   # known gaps: right physics, red today
   phare_mpi_python3_exec(11 4 hybrid_inflow_known_gaps_corner inflow_known_gaps_2d.py ${dir} --case corner)
   phare_test_labels(hybrid_inflow_known_gaps_corner inflow_known_gaps)

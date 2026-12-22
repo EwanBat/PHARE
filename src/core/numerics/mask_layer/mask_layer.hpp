@@ -24,7 +24,7 @@ namespace PHARE::core
 /**
  * @brief A mask layer next to a hybrid inflow face: B = B0 + B1, with B0 the field of the wind
  * (the face's B). After each step, in the layer, the tangential components of B1 are multiplied
- * by F < 1; B0 and the normal component are never touched (Li, Fu & Dorfman 2022, ApJ 924 33,
+ * by F < 1; B0 is never touched (Li, Fu & Dorfman 2022, ApJ 924 33,
  * doi 10.3847/1538-4357/ac32c0, after Umeda et al. 2001):
  *
  *     B_t  <-  B0_t + F(d) (B_t - B0_t)       F(d) = 1 - strength (1 - d/L)^2     (d < L)
@@ -46,11 +46,16 @@ namespace PHARE::core
  * Time: `strength` is per level-0 step. A level advancing by dt applies F^(dt / dt0), so every
  * level is masked at the same rate per unit time (a level-1 step is half a level-0 step).
  *
- * div B: masking B_t alone would add (F - 1) ∂_t B1_t to div B at every step, and Faraday never
- * removes it (up to 29 % of B0/dx in the Daughton runs, 2026-12-18). So in 2D the in-plane B_t is
- * masked as the curl of a potential (curlMask_, after GLaDOS's D6 runs), which changes B_n too and
- * keeps the discrete div B to round-off. 1D: B_y, B_z directly (div B does not see them). 2D: B_z
- * directly. 3D: not written.
+ * div B: masking B_t alone would add (F - 1) d_t B1_t to div B at every step, and Faraday never
+ * removes it (up to 29 % of B0/dx in the Daughton runs, 2026-12-18). So in 2D the in-plane B_t, and
+ * in 3D both B_t, are masked as the curl of a potential (curlContribute, curlApply), which changes
+ * B_n too and keeps the discrete div B to round-off. 1D: B_y, B_z directly (div B does not see
+ * them). 2D: B_z directly.
+ *
+ * Known limit: a wave that varies along the face leaves a B_n on the face, which E = -V x B, imposed
+ * there, cannot remove. One Alfven packet (inflow_mask_wave_2d.py, 2026-12-22): up to 85 % of the
+ * largest B_y of the wave in the layer, then it fades with the wave, without growth over 18000
+ * steps. Not measured with waves that never stop.
  */
 //! the wind of one ion population at a masked face (n0, V0), for the ion mask
 template<std::size_t dim>
