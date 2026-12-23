@@ -1,6 +1,8 @@
 #include "phare_core.hpp"
 #include "simulator/simulator_def.hpp"
 
+#include "core/numerics/boundary_condition/field_boundary_condition_dirichlet.hpp"
+#include "core/numerics/boundary_condition/field_boundary_condition_neumann.hpp"
 #include "core/numerics/interpolator/interpolator.hpp"
 #include "core/numerics/ion_friction/ion_friction.hpp"
 #include "core/numerics/ohm/ohm.hpp"
@@ -435,24 +437,105 @@ TYPED_TEST(IonFrictionTest, EmptyNodesGiveFiniteFields)
 
 
 
-// beyond a face the moment nodes hold no ion (outflow, order 1): Q and K of the face are used there
-TYPED_TEST(IonFrictionTest, TermsBeyondAFaceAreThoseOfTheFace)
+// Beyond an outflow face E is mirrored, friction included, while J there is not (noise here): the
+// ions must feel the mirror of what they feel inside. Beyond an inflow face: the E imposed, no K
+TYPED_TEST(IonFrictionTest, BeyondAFaceTheIonsFeelWhatTheFaceSays)
 {
-    auto const beyond = [&](auto const& f, bool const lower, auto const i) {
-        return lower ? i < this->layout.physicalStartIndex(f, Direction::X)
-                     : i > this->layout.physicalEndIndex(f, Direction::X);
-    };
-    for (bool const lower : {true, false})
-    {
-        for (auto& Kc : this->K)
-            this->layout.evalOnGhostBox(Kc, [&](auto const& i, auto const&... jk) {
-                Kc(i, jk...) = beyond(Kc, lower, i) ? 0. : 0.7;
-            });
-        this->friction.extendBeyondFace(this->K, 0, lower);
-        for (auto& Kc : this->K)
-            this->layout.evalOnGhostBox(
-                Kc, [&](auto const&... ijk) { EXPECT_EQ(0.7, Kc(ijk...)); });
-    }
+    using Layout             = TestFixture::GridLayout_t;
+    using VecField_t         = TestFixture::VecField_t;
+    using View               = VecField_t::Super;
+    using Condition          = IFieldBoundaryCondition<View, Layout>;
+    constexpr auto dim       = TestFixture::dim;
+    auto constexpr allThree  = std::array{Component::X, Component::Y, Component::Z};
+    auto const eta           = [](auto const&, auto const i, auto const&...) { return 0.1 * i; };
+    auto const friction      = IonFriction<Layout, std::decay_t<decltype(eta)>>{this->layout, eta};
+    auto const ionsPtr       = this->ions({1., 2.});
+    std::array const imposed = {0.3, -0.2, 0.1};
+
+    FieldBoundaryConditionNeumann<View, Layout> outflow;
+    FieldBoundaryConditionDirichlet<View, Layout> inflow{imposed, DirichletExtrapolation::Constant};
+
+    for (auto const location : {BoundaryLocation::XLower, BoundaryLocation::XUpper})
+        for (Condition* const eBC :
+             {static_cast<Condition*>(&outflow), static_cast<Condition*>(&inflow)})
+        {
+            // the ghost cells beyond the face
+            Box<std::uint32_t, dim> box;
+            for (std::size_t d = 0; d < dim; ++d)
+            {
+                auto const dir = static_cast<Direction>(d);
+                box.lower[d]   = this->layout.ghostStartIndex(QtyCentering::dual, dir);
+                box.upper[d]   = this->layout.ghostEndIndex(QtyCentering::dual, dir);
+            }
+            if (getSide(location) == Side::Lower)
+                box.upper[0]
+                    = this->layout.physicalStartIndex(QtyCentering::dual, Direction::X) - 1;
+            else
+                box.lower[0] = this->layout.physicalEndIndex(QtyCentering::dual, Direction::X) + 1;
+
+            // E = E_ideal + eta (J + Q), then the face
+            VecField_t ideal = this->vector("ideal", HybridQuantity::Vector::E);
+            VecField_t less  = this->vector("less", HybridQuantity::Vector::E);
+            IonDrift::drift(*ionsPtr, this->Q);
+            for (auto const c : allThree)
+                this->fill(ideal(c), -1., 2., 60 + static_cast<int>(c));
+            friction.yeeField(this->J, this->Q, ideal, less);
+            for (auto const c : allThree)
+                this->layout.evalOnGhostBox(this->E(c), [&](auto const&... ijk) {
+                    this->E(c)(ijk...) = 2. * ideal(c)(ijk...) - less(c)(ijk...);
+                });
+            eBC->apply(this->E.super(), location, box, this->layout, 0.);
+
+            friction.populationField(ionsPtr->pops[0], *ionsPtr, this->J, this->K,
+                                     FrictionPush::trial);
+            friction.yeeField(this->J, this->Q, this->E, this->Es);
+            std::vector<View> Ks{this->K.super()};
+            friction.setBeyondFace(*eBC, location, box, 0., this->Es.super(), Ks);
+
+            // fn(node, its mirror inside) on the nodes of box
+            auto const forNodes = [&](auto const& field, auto const& fn) {
+                auto const centering = Layout::centering(field.physicalQuantity())[0];
+                for_each_point(Layout::toFieldBox(box, field.physicalQuantity()),
+                               [&](auto const& node) {
+                                   auto const mirror = this->layout.boundaryMirrored(
+                                       Direction::X, getSide(location), centering, node);
+                                   fn(node, mirror);
+                               });
+            };
+            auto nonZeroK = 0.;
+            for (auto const c : allThree)
+            {
+                auto const& Esc = this->Es(c);
+                auto const& Kc  = this->K(c);
+                if (eBC == &outflow)
+                {
+                    forNodes(Esc, [&](auto const& node, auto const& mirror) {
+                        EXPECT_NEAR(ideal(c)(mirror), Esc(node), 1e-13);
+                    });
+                    forNodes(Kc, [&](auto const& node, auto const& mirror) {
+                        EXPECT_EQ(Kc(mirror), Kc(node));
+                        nonZeroK = std::max(nonZeroK, std::abs(Kc(node)));
+                    });
+                }
+                else
+                {
+                    forNodes(Esc, [&](auto const& node, auto const&) {
+                        EXPECT_EQ(imposed[static_cast<std::size_t>(c)], Esc(node));
+                    });
+                    forNodes(Kc, [&](auto const& node, auto const& mirror) {
+                        if (node == mirror)
+                        {
+                            nonZeroK = std::max(nonZeroK, std::abs(Kc(node)));
+                        }
+                        else
+                        {
+                            EXPECT_EQ(0., Kc(node));
+                        }
+                    });
+                }
+            }
+            EXPECT_GT(nonZeroK, 0.01);
+        }
 }
 
 

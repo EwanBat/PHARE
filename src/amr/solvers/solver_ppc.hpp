@@ -20,6 +20,7 @@
 #include "amr/solvers/solver_field_evolvers.hpp"
 #include "amr/solvers/solver_hybrid_field_evolvers.hpp"
 #include "amr/physical_models/physical_model.hpp"
+#include "amr/utilities/boundary/physical_boundary_boxes.hpp"
 #include "amr/messengers/hybrid_messenger_info.hpp"
 
 #include <SAMRAI/hier/Patch.h>
@@ -301,7 +302,7 @@ private:
     }
 
     void moveIonsWithFriction_(level_t& level, HybridModel& model, auto const& levelBoxing,
-                               double const dt, core::UpdaterMode mode);
+                               double const dt, double const midTime, core::UpdaterMode mode);
 
     void moveIons_(level_t& level, HybridModel& model, Messenger& fromCoarser,
                    double const currentTime, double const newTime, core::UpdaterMode mode);
@@ -815,7 +816,8 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
         auto dt = newTime - currentTime;
         if (pushesWithFriction_())
         {
-            moveIonsWithFriction_(level, model, levelBoxing, dt, mode);
+            moveIonsWithFriction_(level, model, levelBoxing, dt, (currentTime + newTime) / 2.,
+                                  mode);
         }
         else
         {
@@ -911,7 +913,7 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
 template<typename HybridModel, typename AMR_Types>
 void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, HybridModel& model,
                                                               auto const& levelBoxing,
-                                                              double const dt,
+                                                              double const dt, double const midTime,
                                                               core::UpdaterMode mode)
 {
     PHARE_LOG_SCOPE(1, "SolverPPC::moveIonsWithFriction_");
@@ -939,12 +941,29 @@ void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, Hy
         return friction;
     };
 
+    // the ghost nodes beyond the physical faces, at the time of E average (see average_)
+    auto const beyondFaces = [&](auto const& patch, auto const& friction, auto& K) {
+        SAMRAI::hier::IntVector const ghosts{SAMRAI::tbox::Dimension{dimension},
+                                             GridLayout::options.field_ghost_width};
+        amr::forEachPhysicalBoundaryBox<dimension>(
+            patch, ghosts, *model.boundaryManager, [&](auto const& face) {
+                auto const eBC
+                    = face.boundary.getFieldCondition(electromagIons_.E.physicalQuantity());
+                if (!eBC)
+                    throw std::runtime_error("no boundary condition for E");
+                auto const box = amr::layoutFromPatch<GridLayout>(patch).AMRToLocal(face.box);
+                friction.setBeyondFace(*eBC, face.location, box, midTime, electromagIons_.E, K);
+            });
+    };
+
     if (ions.size() == 1) // E - eta J: no moment read, the kept terms are not allocated
     {
         for (auto& patch : rm.enumerate(level, ions, electromagAvg_, electromagIons_, Javg_))
         {
             auto const& boxing = levelBoxing.at(amr::to_string(patch->getGlobalId()));
-            prepare(boxing.layout).yeeField(Javg_, electromagAvg_.E, electromagIons_.E);
+            auto const friction = prepare(boxing.layout);
+            friction.yeeField(Javg_, electromagAvg_.E, electromagIons_.E);
+            beyondFaces(*patch, friction, frictionTerms_.K); // no K here
             ionUpdater_.updatePopulations(ions, electromagIons_, boxing, dt, mode);
         }
         return;
@@ -965,17 +984,8 @@ void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, Hy
         for (std::size_t iPop = 0; auto const& pop : ions)
             friction.populationField(pop, ions, Javg_, K[iPop++], push);
 
-        // beyond a physical face the moments are partial or 0
-        for (std::size_t d = 0; d < dimension; ++d)
-            for (int const side : {0, 1})
-                if (patch->getPatchGeometry()->getTouchesRegularBoundary(d, side))
-                {
-                    friction.extendBeyondFace(Q, d, side == 0);
-                    for (auto& Kk : K)
-                        friction.extendBeyondFace(Kk, d, side == 0);
-                }
-
         friction.yeeField(Javg_, Q, electromagAvg_.E, electromagIons_.E);
+        beyondFaces(*patch, friction, K);
         ionUpdater_.updatePopulations(ions, electromagIons_, boxing, dt, mode, K);
     }
 }

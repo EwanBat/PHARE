@@ -1,8 +1,10 @@
 #ifndef PHARE_CORE_NUMERICS_ION_FRICTION_ION_FRICTION_HPP
 #define PHARE_CORE_NUMERICS_ION_FRICTION_ION_FRICTION_HPP
 
+#include "core/boundary/boundary_defs.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
+#include "core/numerics/boundary_condition/field_boundary_condition.hpp"
 #include "core/utilities/index/index.hpp"
 #include "core/utilities/box/box.hpp"
 #include "core/utilities/logic.hpp"
@@ -208,29 +210,6 @@ public:
     }
 
 
-    /* Q or K on the nodes beyond a physical face: those of the face (zero
-     * gradient). There the moments are partial (inflow stock) or 0 (outflow, order 1), and the
-     * E point half a cell beyond the face would get half of the friction.
-     */
-    template<typename VecField>
-    void extendBeyondFace(VecField& V, std::size_t const direction, bool const lower) const
-    {
-        auto const dir = static_cast<Direction>(direction);
-        for (auto& f : V)
-        {
-            auto const face
-                = lower ? layout_.physicalStartIndex(f, dir) : layout_.physicalEndIndex(f, dir);
-            layout_.evalOnGhostBox(f, [&](auto const&... ijk) {
-                std::array<std::uint32_t, dimension> at{static_cast<std::uint32_t>(ijk)...};
-                if (lower ? at[direction] >= face : at[direction] <= face)
-                    return;
-                at[direction] = face;
-                f(ijk...)     = f(at);
-            });
-        }
-    }
-
-
     // Es = E - eta J on the whole ghost box of E: all of the friction with a single population. No
     // moment is read
     template<typename VecField>
@@ -262,6 +241,35 @@ public:
         populationField_<Component::X, Scalar::Jx, Scalar::Vx>(pop, ions, J, K, push);
         populationField_<Component::Y, Scalar::Jy, Scalar::Vy>(pop, ions, J, K, push);
         populationField_<Component::Z, Scalar::Jz, Scalar::Vz>(pop, ions, J, K, push);
+    }
+
+
+    /* What the ions feel on the ghost nodes beyond a physical face (box, local cells), once Es and
+     * the K of the populations are set. E is not Ohm's law there but the face condition eBC, so
+     * removing eta (J + Q) node by node is wrong: at an outflow E is mirrored (it holds + eta J)
+     * while the tangential J changes sign. Es takes the condition of E instead:
+     *      outflow (Neumann)    Es and K mirrored
+     *      inflow (Dirichlet)   Es = the E imposed, which holds no friction, and K = 0
+     */
+    template<typename FieldCondition, typename VecField, typename VecFields>
+    void setBeyondFace(FieldCondition& eBC, BoundaryLocation const location,
+                       Box<std::uint32_t, dimension> const& box, double const time, VecField& Es,
+                       VecFields& Ks) const
+    {
+        eBC.apply(Es, location, box, layout_, time);
+
+        auto const direction = getDirection(location);
+        auto const side      = getSide(location);
+        bool const imposed   = eBC.getType() == FieldBoundaryConditionType::Dirichlet;
+        for (auto& K : Ks)
+            for (auto& Kc : K)
+                for_each_point(
+                    GridLayout::toFieldBox(box, Kc.physicalQuantity()), [&](auto const& node) {
+                        auto const mirror
+                            = layout_.boundaryMirrored(direction, side, QtyCentering::primal, node);
+                        if (mirror != node) // the node on the face keeps its value
+                            Kc(node) = imposed ? 0. : Kc(mirror);
+                    });
     }
 
 
