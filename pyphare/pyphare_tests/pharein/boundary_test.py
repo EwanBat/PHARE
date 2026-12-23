@@ -46,18 +46,22 @@ class TestBoundaryStructural(unittest.TestCase):
                 model_options=["MHDModel"],
             )
 
-    def test_outflow_and_reflective_supported_by_hybrid_model(self):
+    def test_outflow_supported_by_hybrid_model(self):
         periodicities, resolved = boundary.resolve_boundaries(
             2,
-            domain_boundaries={
-                "xlower": {"type": "outflow"},
-                "xupper": {"type": "reflective"},
-            },
+            domain_boundaries={"xlower": {"type": "outflow"}, "xupper": {"type": "outflow"}},
             model_options=["HybridModel"],
         )
         self.assertEqual([False, True], periodicities)
         self.assertIsInstance(resolved["xlower"], boundary.OutflowBoundary)
-        self.assertIsInstance(resolved["xupper"], boundary.ReflectiveBoundary)
+
+    def test_reflective_refused_when_the_run_has_hybrid_levels(self):
+        # the ions do not bounce yet: the wall would lose them silently
+        faces = {"xlower": {"type": "reflective"}, "xupper": {"type": "outflow"}}
+        for models in (["HybridModel"], ["MHDModel", "HybridModel"]):
+            with self.subTest(models=models):
+                with self.assertRaisesRegex(ValueError, "reflective"):
+                    boundary.resolve_boundaries(2, domain_boundaries=faces, model_options=models)
 
     def test_open_refused_when_the_run_has_hybrid_levels(self):
         # the hybrid open face (ions come back) is still to come: outflow must be asked by name
@@ -1038,6 +1042,16 @@ class TestMaskLayerVsRefinement(unittest.TestCase):
             with self.subTest(boxes=boxes):
                 with self.assertRaises(ValueError):
                     self._check(boxes, levels=len(boxes) + 1)
+
+    def test_1d_boxes_may_cut_the_layer(self):
+        from types import SimpleNamespace
+
+        from pyphare.core.box import Box
+
+        # x 0..3 of a layer of 6 cells: without a potential in 1D, a level may stop inside
+        boundary.check_mask_layers_vs_refinement(
+            self._boundaries(), (40,), "boxes", {"L0": [Box(0, 3)]}, 2, SimpleNamespace(time_step=0.01)
+        )
 
     def test_tagging_and_adaptive_steps_are_refused(self):
         with self.assertRaises(ValueError):

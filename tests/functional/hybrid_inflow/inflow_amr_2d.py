@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Inflow face with a refined level (level 1) touching it (was C8 of inflow_known_gaps_2d.py).
+Inflow face with a refined level (level 1) touching it.
 
 The steady wind of inflow_steady_2d.py: n = 1, V = (0.5, 0, 0), B = (1, 0, 0), x-lower inflow,
 x-upper open, y periodic. The box starts with the wind, so n = 1 is the answer at all times.
@@ -132,7 +132,7 @@ def amr_check(timestamps, diag_dir, static):
         if static:  # by tagging, level 1 leaves the face with the bump
             corners.append(corner_density(hier))
         if t > 0:
-            worst = max(worst, float(np.max(np.abs(n1[:3] - 1.0))))
+            worst = float(np.maximum(worst, np.max(np.abs(n1[:3] - 1.0))))  # keeps a NaN
     print(
         f"[measured] level 1 touching the face: worst |n - 1| on its 3 nodes next to the face "
         f"{worst:.3f}, target <= {tolerance}"

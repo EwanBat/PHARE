@@ -141,9 +141,9 @@ def check_budget(run, timestamps):
         near = np.concatenate([n[:3], n[-3:]])
         print(f"{t:5.2f}   {dN:+8.4f}   ({4 * sigma:.4f})     {n[0]:.3f} {n[1]:.3f} {n[2]:.3f} | {n[-3]:.3f} {n[-2]:.3f} {n[-1]:.3f}")
         worst = max(worst, abs(dN) / sigma)
-        if abs(dN) > 4 * sigma:
+        if not abs(dN) <= 4 * sigma:
             failures.append(f"t={t}: N - N0 = {dN}, expected 0 +- {4 * sigma}")
-        if np.max(np.abs(near - 1.0)) > N_FACE_TOLERANCE:
+        if not np.max(np.abs(near - 1.0)) <= N_FACE_TOLERANCE:
             failures.append(f"t={t}: n next to the faces = {near}, expected 1 +- {N_FACE_TOLERANCE}")
     t = timestamps[-1]
     print(
@@ -169,7 +169,7 @@ def check_long(run, timestamps, B0):
             failures.append(f"t={t}: non-finite values")
         if ext["n"] > N_MAX or ext["B"] > 1.2 * B0 or ext["E"] > E_MAX:
             failures.append(f"t={t}: n {ext['n']}, |B| {ext['B']}, |E| {ext['E']} out of bounds")
-        if divb > DIVB_TOLERANCE:
+        if not divb <= DIVB_TOLERANCE:
             failures.append(f"t={t}: max |div B| = {divb}")
     print(
         f"[measured] A6 long run to t = {timestamps[-1]}: max n {worst['n']:.3f} (<= {N_MAX}), "

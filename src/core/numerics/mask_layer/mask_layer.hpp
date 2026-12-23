@@ -44,7 +44,7 @@ namespace PHARE::core
  * alone and eats the waves that go back toward the face.
  *
  * Time: `strength` is per level-0 step. A level advancing by dt applies F^(dt / dt0), so every
- * level is masked at the same rate per unit time (a level-1 step is half a level-0 step).
+ * level is masked at the same rate per unit time (a level-1 step is a quarter of a level-0 step).
  *
  * div B: masking B_t alone would add (F - 1) d_t B1_t to div B at every step, and Faraday never
  * removes it (up to 29 % of B0/dx in the Daughton runs, 2026-12-18). So in 2D the in-plane B_t, and

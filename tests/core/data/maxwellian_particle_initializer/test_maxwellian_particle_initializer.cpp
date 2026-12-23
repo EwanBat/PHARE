@@ -394,6 +394,16 @@ TEST(LoadMaxwellianInBox, velocitiesFollowTheMaxwellian)
     }
 }
 
+TEST(MaxwellianVelocity, isTheBulkOneWithoutThermalVelocityAndRefusesABadOne)
+{
+    std::mt19937_64 generator{1};
+    std::array<double, 3> v{};
+    maxwellianVelocity(V, {0., 0., 0.}, generator, v);
+    EXPECT_EQ(V, v);
+    for (double const bad : {-0.3, std::nan("")})
+        EXPECT_THROW(maxwellianVelocity(V, {0.1, bad, 0.1}, generator, v), std::runtime_error);
+}
+
 } // namespace PHARE::initializer::test_load_in_box
 
 

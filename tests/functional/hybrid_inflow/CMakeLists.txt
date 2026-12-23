@@ -22,6 +22,7 @@ if(HighFive AND testMPI)
   phare_mpi_python3_exec(11 4 hybrid_inflow_steady_2d_oblique inflow_steady_2d.py ${dir} --oblique --final-time 0.6)
   phare_mpi_python3_exec(11 4 hybrid_inflow_steady_2d_lb inflow_steady_2d.py ${dir} --lb)
   phare_mpi_python3_exec(11 4 hybrid_inflow_steady_2d_no_seed inflow_steady_2d.py ${dir} --no-seed)
+  phare_mpi_python3_exec(11 4 hybrid_inflow_steady_2d_corner inflow_steady_2d.py ${dir} --corner --final-time 1)
 
   # particle budget of a closed box (2 thermal-source faces), long run, restart
   phare_mpi_python3_exec(11 4 hybrid_inflow_budget_2d inflow_budget_2d.py ${dir})
@@ -47,8 +48,4 @@ if(HighFive AND testMPI)
   # an oblique Alfven wave that goes back to the face: the mask layer must eat it
   phare_mpi_python3_exec(11 4 hybrid_inflow_mask_wave_2d inflow_mask_wave_2d.py ${dir})
   phare_mpi_python3_exec(11 4 hybrid_inflow_mask_wave_2d_amr inflow_mask_wave_2d.py ${dir} --refine)
-
-  # known gaps: right physics, red today
-  phare_mpi_python3_exec(11 4 hybrid_inflow_known_gaps_corner inflow_known_gaps_2d.py ${dir} --case corner)
-  phare_test_labels(hybrid_inflow_known_gaps_corner inflow_known_gaps)
 endif()

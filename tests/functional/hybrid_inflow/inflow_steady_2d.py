@@ -32,6 +32,9 @@ Options (each one is a separate ctest):
                            stock of a moved patch is drawn again (C6)
     --no-seed              no seed: rank 0 draws the key base. Counts must stay right on
                            average, the run is just not reproducible (C7)
+    --corner               outflow on the faces along y too, cold and super-fast wind (V0 = 2, vth
+                           0.05): n must also be 1 on the two nodes where the inflow face meets
+                           an outflow face (1.5 if the outflow rule comes after the inflow one)
     --final-time T         stop at T (default 2). The oblique case runs to 0.6: with an oblique
                            B the x-upper face (before the outflow merge: no particle rule, n 0.4
                            there) blew up at t = 1.15 (kaa, 2026-11-23), far from the inflow face
@@ -78,6 +81,7 @@ def parse():
     parser.add_argument("--oblique", action="store_true")
     parser.add_argument("--lb", action="store_true")
     parser.add_argument("--no-seed", action="store_true")
+    parser.add_argument("--corner", action="store_true")
     parser.add_argument("--final-time", type=float, default=FINAL_TIME)
     return parser.parse_args()
 
@@ -91,17 +95,22 @@ def setup(args):
     if args.oblique:
         b[along] = 0.5
     B = b.copy()  # |B_n| = 1
-    V = V0 * b  # V parallel to B, normal part V0
+    v0, vth, ppc = (2.0, 0.05, 400) if args.corner else (V0, VTH, PPC)
+    V = v0 * b  # V parallel to B, normal part v0
 
     cells = [0, 0]
     cells[normal] = NCELLS_NORMAL
     cells[along] = NCELLS_ALONG
 
     tag = f"{args.face}_o{args.order}" + "".join(
-        f"_{k}" for k in ("oblique", "lb", "no_seed") if getattr(args, k)
+        f"_{k}" for k in ("oblique", "lb", "no_seed", "corner") if getattr(args, k)
     )
     diag_dir = f"phare_outputs/hybrid_inflow_steady_2d_{tag}"
     opposite = args.face[0] + "upper"
+
+    sides = {}
+    if args.corner:
+        sides = {f"{'xy'[along]}{side}": {"type": "outflow"} for side in ("lower", "upper")}
 
     kwargs = {}
     if args.lb:
@@ -121,9 +130,10 @@ def setup(args):
                 "type": "super-magnetofast-hybrid-inflow",
                 "velocity": list(V),
                 "B": list(B),
-                "populations": {"protons": {"density": 1.0, "vth": [VTH] * 3}},
+                "populations": {"protons": {"density": 1.0, "vth": [vth] * 3}},
             },
             opposite: {"type": "outflow"},
+            **sides,
         },
         diag_options={"format": "phareh5", "options": {"dir": diag_dir, "mode": "overwrite"}},
         **kwargs,
@@ -140,10 +150,10 @@ def setup(args):
         "vbulkx": const(V[0]),
         "vbulky": const(V[1]),
         "vbulkz": const(V[2]),
-        "vthx": const(VTH),
-        "vthy": const(VTH),
-        "vthz": const(VTH),
-        "nbr_part_per_cell": PPC,
+        "vthx": const(vth),
+        "vthy": const(vth),
+        "vthz": const(vth),
+        "nbr_part_per_cell": ppc,
     }
     if not args.no_seed:
         protons["init"] = {"seed": 12334}
@@ -193,13 +203,13 @@ def check(timestamps, diag_dir, normal, V):
         if not np.all(np.isfinite(n)):
             failures.append(f"t={t}: non-finite n")
             continue
-        if np.max(np.abs(near_n - 1.0)) > N_TOLERANCE:
+        if not np.max(np.abs(near_n - 1.0)) <= N_TOLERANCE:
             failures.append(f"t={t}: n next to the face = {near_n}, expected 1 +- {N_TOLERANCE}")
-        if worst_vt > V_TOLERANCE:
+        if not worst_vt <= V_TOLERANCE:
             failures.append(f"t={t}: V next to the face off by {worst_vt} > {V_TOLERANCE}")
         if abs(half.mean() - 1.0) > MEAN_N_TOLERANCE:
             failures.append(f"t={t}: mean n over the half next to the face = {half.mean()}")
-        if divb > DIVB_TOLERANCE:
+        if not divb <= DIVB_TOLERANCE:
             failures.append(f"t={t}: max |div B| = {divb} > {DIVB_TOLERANCE}")
 
     print(
@@ -209,12 +219,35 @@ def check(timestamps, diag_dir, normal, V):
     assert not failures, "the inflow does not hold the steady state:\n" + "\n".join(failures)
 
 
+def check_corners(timestamps, diag_dir, normal):
+    """n at the two ends of the inflow face, mean over the dumps after t = 0"""
+    from pyphare.pharesee.run import Run
+
+    run, along = Run(diag_dir), 1 - normal
+    ends = [[], []]
+    for t in timestamps[1:]:
+        for patch in run.GetNi(t).level(0).patches:
+            if patch.box.lower[normal] != 0:
+                continue
+            values = np.asarray(patch.patch_datas["value"][patch.box])  # domain nodes
+            on_face = values[0] if normal == 0 else values[:, 0]
+            if patch.box.lower[along] == 0:
+                ends[0].append(on_face[0])
+            if patch.box.upper[along] == NCELLS_ALONG - 1:
+                ends[1].append(on_face[-1])
+    n = np.mean(ends, axis=1)
+    print(f"[measured] n where the inflow meets the outflow faces: {n}, target 1 +- 0.15")
+    assert np.all(np.abs(n - 1) <= 0.15), "wrong density at the inflow/outflow corners"
+
+
 def main():
     args = parse()
     sim, timestamps, diag_dir, normal, V = setup(args)
     Simulator(sim).run()
     if cpp.mpi_rank() == 0:
         check(timestamps, diag_dir, normal, V)
+        if args.corner:
+            check_corners(timestamps, diag_dir, normal)
 
 
 if __name__ == "__main__":

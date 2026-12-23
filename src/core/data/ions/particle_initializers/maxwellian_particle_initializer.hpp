@@ -35,14 +35,19 @@ enum class Basis { Magnetic, Cartesian };
  * A component with no thermal velocity (a cold beam) is V exactly: std::normal_distribution
  * requires a standard deviation > 0 (undefined behaviour otherwise), so it is not called then.
  * The other components are drawn as before, one distribution each, so a seeded run with Vth > 0
- * gives the same particles.
+ * gives the same particles. A negative or NaN @p Vth throws: it must not pass for a cold beam.
  */
 template<typename Generator>
 void maxwellianVelocity(std::array<double, 3> const& V, std::array<double, 3> const& Vth,
                         Generator& generator, std::array<double, 3>& partVelocity)
 {
     for (std::size_t c = 0; c < 3; ++c)
+    {
+        if (!(Vth[c] >= 0.))
+            throw std::runtime_error("Maxwellian load: the thermal velocity must be >= 0, got "
+                                     + std::to_string(Vth[c]));
         partVelocity[c] = Vth[c] > 0. ? std::normal_distribution<>(V[c], Vth[c])(generator) : V[c];
+    }
 }
 
 

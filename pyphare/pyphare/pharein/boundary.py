@@ -5,8 +5,8 @@ Boundary-condition resolution and validation for pharein.Simulation.
   {"xlower": {"type": "outflow"}, "xupper": {"type": "super-magnetofast-inflow", "density": ..., ...}}
 
 Each type lists the models that support it (attribute 'models'): super-magnetofast-inflow is MHD
-only, super-magnetofast-hybrid-inflow is hybrid only, outflow and reflective are both, open is
-MHD only for now (the hybrid open face is still to come).
+only, super-magnetofast-hybrid-inflow is hybrid only, outflow is both, open and reflective are
+MHD only for now (their hybrid versions are still to come).
 
 Each location dict holds the boundary type and, at the same level, the parameters of that type.
 
@@ -178,6 +178,9 @@ class OutflowBoundary(Boundary):
 
 @dataclass
 class ReflectiveBoundary(Boundary):
+    """Reflective wall. Hybrid: refused for now (see resolve_boundaries), the wall would let the
+    ions out: their bounce is not on this branch yet."""
+
     type = "reflective"
 
 
@@ -671,6 +674,11 @@ def resolve_boundaries(ndim, **kwargs):
                 f"(the hybrid open face, where ions also come back in, is still to come): use "
                 f"'outflow' (ions leave, none come back; valid for a super-fast wind only)"
             )
+        if boundary_type == "reflective" and "HybridModel" in model_options:
+            raise ValueError(
+                f"Boundary type 'reflective' at '{location}' is not available for the HybridModel "
+                f"yet: the ions do not bounce on the wall, they would be lost"
+            )
         ctor = _type_to_class[boundary_type]
         if not ctor.models.intersection(model_options):
             raise ValueError(
@@ -911,7 +919,8 @@ def check_mask_layers_vs_refinement(
     from the coarser level. The run checks it at every step; this refuses the boxes up front.
 
     - refinement boxes: each level, at its own resolution, row by row along the layer: a row
-      covered on part of the layer only is refused (several boxes may cover a row together);
+      covered on part of the layer only is refused (several boxes may cover a row together).
+      Not in 1D: there each node is masked alone, without a potential;
     - refinement "tagging": refused for now (tags are made patch by patch and do not follow the
       layer rows);
     - a time stepper without a fixed time step: refused (the strength is per level-0 step: a
@@ -929,9 +938,9 @@ def check_mask_layers_vs_refinement(
             "a mask layer with refinement='tagging' is not available yet: tagged levels may cut "
             "the layer along its normal; give refinement_boxes that hold the layer whole"
         )
-    if not refinement_boxes:
-        return
     ndim = len(cells)
+    if not refinement_boxes or ndim == 1:
+        return
     for location, _, layer in layers:
         d = _BOUNDARY_NORMAL_INDEX[location[0]]
         lower = location.endswith("lower")
@@ -981,8 +990,9 @@ def warn_if_damping_layer_unstable(
 
         ν dt (Σ 4/dx²)²  >  2
 
-    Each finer level halves dx and dt: η gets 2 times closer to its limit, ν 8 times (4 times less
-    in hyper_mode "spatial", which divides ν by 4 per level). Returns True if it warned."""
+    Not checked on finer levels: each halves dx and divides dt by 4, so η keeps its number and the
+    one of ν is 4 times larger (the same in hyper_mode "spatial", which divides ν by 4 per level).
+    Returns True if it warned."""
     import warnings
 
     if time_step is None:

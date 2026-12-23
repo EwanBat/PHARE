@@ -173,8 +173,9 @@ def check_profile(run, ts, levels):
                 bz_of_y(rows).mean(axis=1),
             )
             ok = cn > 0
-            worst_n = max(worst_n, float(np.max(np.abs(n[ok] / n_expected[ok] - 1))))
-            worst_b = max(worst_b, float(np.max(np.abs(bz[ok] / b_expected[ok] - 1))))
+            # np.maximum keeps a NaN, max() would hide it
+            worst_n = np.maximum(worst_n, np.max(np.abs(n[ok] / n_expected[ok] - 1)))
+            worst_b = np.maximum(worst_b, np.max(np.abs(bz[ok] / b_expected[ok] - 1)))
     print(
         f"[measured] levels {levels}: worst |n / n(y) - 1| {worst_n:.4f}, "
         f"worst |Bz / Bz(y) - 1| {worst_b:.4f} (bands of 4 rows x 10 cells next to the face), "

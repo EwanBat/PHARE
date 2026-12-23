@@ -196,7 +196,7 @@ TEST(MaskLayer, repeatedStepsFadeTheWaveAtTheFace)
 
 TEST(MaskLayer, twoHalfStepsMaskLikeOneFullStep)
 {
-    // a level-1 step is half a level-0 step: F^(1/2) twice must equal F once
+    // a finer level makes several smaller steps: F^(1/2) twice must equal F once
     Fixture<1> f;
     MaskLayers<1> masks{{lowerX(0.04)}};
     masks.timeStep = 0.01;
@@ -744,7 +744,7 @@ TEST(MaskLayer, aLayerOverSeveralPatchesGivesTheOnePatchResultBitForBit2D)
 
 TEST(MaskLayer, theOnePatchMaskStillRefusesAPatchThatCutsTheLayer2D)
 {
-    // the per-patch path (refined levels) keeps its refusal; the level-wide table is the way
+    // the per-patch path keeps its refusal; the level-wide table is the way
     auto patches = sixPatches();
     fillXY(patches[0]->layout, patches[0]->B);
     Masks2 const masks{{MaskLayer<2>{0, true, 0.0, 2.4, 0.3, uniformProfiles<2>(B0)}}};

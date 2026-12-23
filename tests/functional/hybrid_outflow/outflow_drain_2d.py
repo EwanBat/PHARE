@@ -127,7 +127,7 @@ def check(run, timestamps):
         sigma = np.sqrt(max(N0 - expected, area) / area) * area
         print(f"{t:5.2f}   {N:8.3f}   {expected:8.3f}   ({4 * sigma:.3f})")
         worst = max(worst, abs(N - expected) / sigma)
-        if abs(N - expected) > 4 * sigma:
+        if not abs(N - expected) <= 4 * sigma:
             failures.append(f"t={t}: N = {N}, expected {expected} +- {4 * sigma}")
     t = timestamps[-1]
     print(
@@ -144,7 +144,7 @@ def check(run, timestamps):
         lo, up = n[k], n[-1 - k]
         print(f"   {k}      {lo:.3f}       {up:.3f}       {expected:.3f}")
         for side, value in (("x-lower", lo), ("x-upper", up)):
-            if abs(value - expected) > N_PROFILE_TOLERANCE:
+            if not abs(value - expected) <= N_PROFILE_TOLERANCE:
                 failures.append(f"{side} node {k}: n = {value}, expected {expected}")
     print(
         f"[measured] P4 face nodes at t = {T_PROFILE}: n {n[0]:.3f} | {n[-1]:.3f} "

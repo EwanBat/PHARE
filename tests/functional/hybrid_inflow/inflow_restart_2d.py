@@ -158,12 +158,17 @@ def compare(dir0, dir1, label):
                     continue
                 diff = float(np.max(np.abs(a - b))) if a.size else 0.0
                 worst_particle = max(worst_particle, diff)
-                if diff > PARTICLE_TOLERANCE:
+                if not diff <= PARTICLE_TOLERANCE:
                     failures.append(f"{key} {p0.box}: particles differ by {diff}")
             else:
-                diff = float(np.nanmax(np.abs(pd0.dataset[:] - pd1.dataset[:])))
+                a, b = np.asarray(pd0.dataset[:]), np.asarray(pd1.dataset[:])
+                if not np.array_equal(np.isnan(a), np.isnan(b)):
+                    failures.append(f"{key} {p0.box}: NaN in one run only")
+                if not np.all(np.isfinite(pd0[p0.box])):
+                    failures.append(f"{key} {p0.box}: not finite in the domain")
+                diff = float(np.nanmax(np.abs(a - b)))
                 worst_field = max(worst_field, diff)
-                if diff > FIELD_TOLERANCE:
+                if not diff <= FIELD_TOLERANCE:
                     failures.append(f"{key} {p0.box}: max difference {diff}")
             bitwise += diff == 0.0
     print(
