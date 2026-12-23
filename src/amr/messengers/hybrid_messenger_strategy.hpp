@@ -22,6 +22,7 @@ namespace amr
     {
         using IonsT          = decltype(std::declval<HybridModel>().state.ions);
         using VecFieldT      = decltype(std::declval<HybridModel>().state.electromag.E);
+        using FieldT         = VecFieldT::field_type;
         using IPhysicalModel = HybridModel::Interface;
         using amr_types      = HybridModel::amr_types;
         using patch_t        = amr_types::patch_t;
@@ -137,6 +138,16 @@ namespace amr
         virtual void fillIonMomentGhosts(hierarchy_ptr const& hierarchy, IonsT& ions,
                                          level_t& level, double const fillTime)
             = 0;
+
+        // fit the table of the open faces from the ions, B and the electron pressure, for the
+        // coarse step of duration dt that starts at time (level 0 only)
+        virtual void updateOpenFaceStates(IonsT& ions, VecFieldT& B, FieldT& electronPressure,
+                                          level_t& level, double const time, double const dt)
+            = 0;
+
+        // hold the incoming Alfvén wave on the nodes of the open faces, once the ion moments are
+        // complete, with B the field the ions were moved with (every level)
+        virtual void holdIncomingAlfvenWaves(IonsT& ions, VecFieldT& B, level_t& level) = 0;
 
 
         std::string name() const { return stratname_; }

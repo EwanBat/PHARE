@@ -138,6 +138,17 @@ namespace amr
         {
         }
 
+        void updateOpenFaceStates(IonsT& /*ions*/, VecFieldT& /*B*/,
+                                  typename VecFieldT::field_type& /*electronPressure*/,
+                                  level_t& /*level*/, double const /*time*/,
+                                  double const /*dt*/) override
+        {
+        }
+
+        void holdIncomingAlfvenWaves(IonsT& /*ions*/, VecFieldT& /*B*/, level_t& /*level*/) override
+        {
+        }
+
 
 
         void firstStep(IPhysicalModel& /*model*/, level_t& /*level*/, double const /*currentTime*/,

@@ -576,6 +576,18 @@ void SolverPPC<HybridModel, AMR_Types>::advanceLevel(hierarchy_t const& hierarch
     auto& fromCoarser = dynamic_cast<HybridMessenger&>(fromCoarserMessenger);
     auto& level       = setup_level(hierarchy, levelNumber);
 
+    bool const isRootLevel = levelNumber == 0;
+    if (isRootLevel)
+    {
+        // the open faces' table for this coarse step, from the state at its start: the particle
+        // conditions of every level read it from StepStart on, the B and E conditions at each
+        // ghost fill. The finer levels' sub-steps reuse it (one fit per coarse step)
+        PHARE_LOG_SCOPE(1, "SolverPPC::advanceLevel::openFaceStates");
+        fromCoarser.updateOpenFaceStates(model.state.ions, model.state.electromag.B,
+                                         model.state.electrons.pressure(), level, currentTime,
+                                         newTime - currentTime);
+    }
+
     {
         // the only moment where the boundary conditions know the duration of the coming step
         // before any particle moves (it can change every step with an adaptive time step)
@@ -891,8 +903,8 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
         {
             // must come before fillIonGhostParticles, which empties patchGhostParticles
             PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::particleBC::Leavers");
-            fromCoarser.applyParticleBoundaryConditions(ions, level, newTime,
-                                                        newTime - currentTime, Stage::Leavers);
+            fromCoarser.applyParticleBoundaryConditions(ions, level, newTime, newTime - currentTime,
+                                                        Stage::Leavers);
         }
 
         fromCoarser.fillIonGhostParticles(ions, level, newTime);
@@ -906,6 +918,13 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
 
     for ([[maybe_unused]] auto& patch : rm.enumerate(level, ions))
         ionUpdater_.updateIons(ions);
+
+    {
+        // the moments are complete: the open faces hold their incoming Alfvén wave on the nodes
+        // where Ohm's law reads the ion charge flux, with the B the ions were moved with
+        PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::openFaceAlfvenWaves");
+        fromCoarser.holdIncomingAlfvenWaves(ions, electromagAvg_.B, level);
+    }
 
     {
         PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::fillIonMomentGhosts");

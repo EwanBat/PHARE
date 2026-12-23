@@ -4,6 +4,7 @@
 #include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_inflow.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_none.hpp"
+#include "core/numerics/boundary_condition/particle_boundary_condition_open.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_outflow.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_reflective.hpp"
 
@@ -39,6 +40,13 @@ struct ParticleBoundaryConditionSelector<ParticleBoundaryConditionType::Inflow>
 {
     template<typename ParticleArrayT, typename FieldT, typename GridLayoutT>
     using type = ParticleBoundaryConditionInflow<ParticleArrayT, FieldT, GridLayoutT>;
+};
+
+template<>
+struct ParticleBoundaryConditionSelector<ParticleBoundaryConditionType::Open>
+{
+    template<typename ParticleArrayT, typename FieldT, typename GridLayoutT>
+    using type = ParticleBoundaryConditionOpen<ParticleArrayT, FieldT, GridLayoutT>;
 };
 
 template<ParticleBoundaryConditionType type, typename ParticleArrayT, typename FieldT,

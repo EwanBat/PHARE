@@ -376,6 +376,29 @@ namespace amr
             strat_->fillIonMomentGhosts(hierarchy, ions, level, fillTime);
         }
 
+
+        /**
+         * @brief Fit the table of every open face, for the coarse step of duration @p dt that
+         * starts at @p time (see HybridHybridMessengerStrategy::updateOpenFaceStates): on level 0
+         * only, the particle conditions of every level read it. MPI collective.
+         */
+        void updateOpenFaceStates(IonsT& ions, VecFieldT& B,
+                                  typename VecFieldT::field_type& electronPressure, level_t& level,
+                                  double const time, double const dt)
+        {
+            strat_->updateOpenFaceStates(ions, B, electronPressure, level, time, dt);
+        }
+
+
+        /**
+         * @brief Hold the incoming Alfvén wave on the nodes of every open face, once the ion
+         * moments are complete (see HybridHybridMessengerStrategy::holdIncomingAlfvenWaves).
+         */
+        void holdIncomingAlfvenWaves(IonsT& ions, VecFieldT& B, level_t& level)
+        {
+            strat_->holdIncomingAlfvenWaves(ions, B, level);
+        }
+
         /* -------------------------------------------------------------------------
                             End HybridMessenger Interface
            -------------------------------------------------------------------------*/

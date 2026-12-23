@@ -9,6 +9,8 @@
 //
 // The dict is built as pyphare/pharein/boundary.py writes it (SuperMagnetofastHybridInflowBoundary
 // .populate_dict).
+//
+// The prescribed-hybrid-face and open (hybrid) faces follow, each with its own map.
 
 #include "core/boundary/boundary_factory.hpp"
 #include "core/data/particles/particle_array.hpp"
@@ -21,6 +23,9 @@
 
 #include <algorithm>
 #include <array>
+#include <tuple>
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -123,6 +128,32 @@ std::array<double, 3> motionalE(std::array<double, 3> const& v, std::array<doubl
             -(v[0] * B[1] - v[1] * B[0])};
 }
 
+// applies the E condition of the x-lower @p boundary at @p time to a field of sentinels, then
+// reads every ghost node of each component
+void expectTheGhostsOfEToHold(Factory::boundary_ptr_type const& boundary,
+                              std::array<double, 3> const& expected, double const time = 0.)
+{
+    auto bc = boundary->getFieldCondition(Vector::E);
+    ASSERT_NE(bc, nullptr);
+
+    GridLayout1D layout{{0.1}, {nCells}, {0.0}};
+    UsableTensorField<1, 1> E{"E", layout, Vector::E};
+    for (std::size_t c = 0; c < 3; ++c)
+        for (std::uint32_t i = 0; i < E[c].shape()[0]; ++i)
+            E[c](i) = ghostSentinel;
+
+    bc->apply(E.super(), BoundaryLocation::XLower, lowerGhostCellBox(), layout, time);
+
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        auto const qty   = HybridQuantity::componentsQuantities(Vector::E)[c];
+        auto const start = layout.physicalStartIndex(qty, Direction::X);
+        for (std::uint32_t i = 0; i < start; ++i)
+            EXPECT_DOUBLE_EQ(expected[c], E[c](i))
+                << "t = " << time << ", component " << c << ", ghost node " << i;
+    }
+}
+
 } // namespace
 
 
@@ -147,26 +178,7 @@ TEST(SuperMagnetofastHybridInflowFactory, registersTheFieldConditions)
 
 TEST(SuperMagnetofastHybridInflowFactory, imposesTheMotionalElectricFieldInTheGhosts)
 {
-    auto boundary = create(inflowDict());
-    auto bc       = boundary->getFieldCondition(Vector::E);
-    ASSERT_NE(bc, nullptr);
-
-    GridLayout1D layout{{0.1}, {nCells}, {0.0}};
-    UsableTensorField<1, 1> E{"E", layout, Vector::E};
-    for (std::size_t c = 0; c < 3; ++c)
-        for (std::uint32_t i = 0; i < E[c].shape()[0]; ++i)
-            E[c](i) = ghostSentinel;
-
-    bc->apply(E.super(), BoundaryLocation::XLower, lowerGhostCellBox(), layout, 0.0);
-
-    auto const expected = motionalE(chargeVelocity(), faceB);
-    for (std::size_t c = 0; c < 3; ++c)
-    {
-        auto const qty   = HybridQuantity::componentsQuantities(Vector::E)[c];
-        auto const start = layout.physicalStartIndex(qty, Direction::X);
-        for (std::uint32_t i = 0; i < start; ++i)
-            EXPECT_DOUBLE_EQ(expected[c], E[c](i)) << "component " << c << ", ghost node " << i;
-    }
+    expectTheGhostsOfEToHold(create(inflowDict()), motionalE(chargeVelocity(), faceB));
 }
 
 
@@ -335,6 +347,320 @@ TEST(SuperMagnetofastHybridInflowFactory, refusesAMissingKey)
         if (std::string{key} != "populations")
             addPopulation(dict, "protons", 1.0, protonV, protonVth);
         EXPECT_THROW(create(dict), std::runtime_error) << "missing " << key;
+    }
+}
+
+
+// ---------------------------------------------------------------- prescribed-hybrid-face
+//
+//     particles   as the super-magnetofast hybrid inflow: Inflow for the wind, Outflow for the
+//     others fields      fixed_B true -> B DivergenceFreeTransverseDirichlet, false -> B
+//                 DivergenceFreeTransverseNeumann; fixed_E true -> E Dirichlet (-V_q x B), false ->
+//                 E Neumann. Both flags default to false.
+
+namespace
+{
+PHAREDict prescribedFaceDict()
+{
+    auto dict    = inflowDict();
+    dict["type"] = static_cast<int>(BoundaryType::PrescribedHybridFace);
+    return dict;
+}
+
+PHAREDict prescribedFaceDict(bool const fixedB, bool const fixedE)
+{
+    auto dict       = prescribedFaceDict();
+    dict["fixed_B"] = fixedB;
+    dict["fixed_E"] = fixedE;
+    return dict;
+}
+
+void expectTheParticlesOfAHybridInflow(Factory::boundary_ptr_type const& boundary)
+{
+    for (auto const name : {"protons", "alpha"})
+        EXPECT_EQ(PBC::Inflow, boundary->getParticleCondition(name)->getType()) << name;
+    EXPECT_EQ(PBC::Outflow, boundary->getParticleCondition("beam")->getType());
+}
+} // namespace
+
+
+TEST(PrescribedHybridFaceFactory, withoutFixedFieldsTheFieldsAreThoseOfAnOpenFace)
+{
+    for (auto const& dict : {prescribedFaceDict(), prescribedFaceDict(false, false)})
+    {
+        auto boundary = create(dict);
+        ASSERT_NE(boundary, nullptr);
+        EXPECT_EQ(BoundaryType::PrescribedHybridFace, boundary->getType());
+        EXPECT_EQ(FBC::None, boundary->getFieldCondition(Scalar::rho)->getType());
+        EXPECT_EQ(FBC::DivergenceFreeTransverseNeumann,
+                  boundary->getFieldCondition(Vector::B)->getType());
+        EXPECT_EQ(FBC::Neumann, boundary->getFieldCondition(Vector::E)->getType());
+        expectTheParticlesOfAHybridInflow(boundary);
+    }
+}
+
+
+TEST(PrescribedHybridFaceFactory, withBothFieldsFixedItIsTheSuperMagnetofastHybridInflow)
+{
+    auto const prescribed = create(prescribedFaceDict(true, true));
+    auto const inflow     = create(inflowDict());
+    for (auto const quantity : {Vector::B, Vector::E})
+        EXPECT_EQ(inflow->getFieldCondition(quantity)->getType(),
+                  prescribed->getFieldCondition(quantity)->getType());
+    EXPECT_EQ(FBC::None, prescribed->getFieldCondition(Scalar::rho)->getType());
+    expectTheParticlesOfAHybridInflow(prescribed);
+}
+
+
+// the driven face (fixed E, floating B) and its mirror case
+TEST(PrescribedHybridFaceFactory, eachFlagFixesItsOwnFieldOnly)
+{
+    auto const drivenFace = create(prescribedFaceDict(false, true));
+    EXPECT_EQ(FBC::DivergenceFreeTransverseNeumann,
+              drivenFace->getFieldCondition(Vector::B)->getType());
+    EXPECT_EQ(FBC::Dirichlet, drivenFace->getFieldCondition(Vector::E)->getType());
+
+    auto const fixedBOnly = create(prescribedFaceDict(true, false));
+    EXPECT_EQ(FBC::DivergenceFreeTransverseDirichlet,
+              fixedBOnly->getFieldCondition(Vector::B)->getType());
+    EXPECT_EQ(FBC::Neumann, fixedBOnly->getFieldCondition(Vector::E)->getType());
+}
+
+
+// the value of E is the drive of a driven face: -V_q x B whichever way the wind blows (on the
+// x-lower face, a positive V_x comes in, a negative one goes out)
+TEST(PrescribedHybridFaceFactory, aFixedEIsTheMotionalFieldOfTheWindInwardOrOutward)
+{
+    std::array<double, 3> const protonOut{-protonV[0], protonV[1], protonV[2]};
+    std::array<double, 3> const alphaOut{-alphaV[0], alphaV[1], alphaV[2]};
+    struct Wind
+    {
+        std::string direction;
+        std::array<double, 3> protonVelocity, alphaVelocity;
+    };
+    for (auto const& wind : {Wind{"inward", protonV, alphaV}, Wind{"outward", protonOut, alphaOut}})
+    {
+        SCOPED_TRACE(wind.direction);
+        auto dict = prescribedFaceDict(false, true);
+        addPopulation(dict, "protons", protonN, wind.protonVelocity, protonVth);
+        addPopulation(dict, "alpha", alphaN, wind.alphaVelocity, alphaVth);
+        expectTheGhostsOfEToHold(
+            create(dict),
+            motionalE(chargeVelocity(wind.protonVelocity, wind.alphaVelocity), faceB));
+    }
+}
+
+
+// ramp_time: the driven face starts smoothly. The imposed E and the bulk velocity of the drawn
+// particles are both factor(t) x their value (Ramp: sin^2(pi t / (2 ramp_time))).
+TEST(PrescribedHybridFaceFactory, theRampReachesTheEConditionAndTheInflowParticles)
+{
+    double const rampTime = 2.;
+    auto dict             = prescribedFaceDict(false, true);
+    dict["ramp_time"]     = rampTime;
+    auto const boundary   = create(dict);
+
+    auto const E = motionalE(chargeVelocity(), faceB);
+    auto const half
+        = std::array<double, 3>{0.5 * E[0], 0.5 * E[1], 0.5 * E[2]}; // sin^2(pi / 4) = 1 / 2
+    expectTheGhostsOfEToHold(boundary, half, 0.5 * rampTime);
+    expectTheGhostsOfEToHold(boundary, E, 2. * rampTime);
+
+    for (auto const name : {"protons", "alpha"})
+    {
+        auto inflow = std::dynamic_pointer_cast<Inflow_t>(boundary->getParticleCondition(name));
+        ASSERT_NE(inflow, nullptr) << name;
+        EXPECT_DOUBLE_EQ(rampTime, inflow->ramp().duration) << name;
+    }
+}
+
+
+TEST(PrescribedHybridFaceFactory, withoutARampTimeNothingIsRamped)
+{
+    auto const boundary = create(prescribedFaceDict(false, true));
+    expectTheGhostsOfEToHold(boundary, motionalE(chargeVelocity(), faceB), 0.);
+    auto inflow = std::dynamic_pointer_cast<Inflow_t>(boundary->getParticleCondition("protons"));
+    ASSERT_NE(inflow, nullptr);
+    EXPECT_FALSE(inflow->ramp().ramps());
+}
+
+
+TEST(PrescribedHybridFaceFactory, refusesAMeaninglessRampTime)
+{
+    for (double const rampTime : {-1., std::numeric_limits<double>::quiet_NaN()})
+    {
+        auto dict         = prescribedFaceDict(false, true);
+        dict["ramp_time"] = rampTime;
+        EXPECT_THROW(create(dict), std::runtime_error) << "ramp_time " << rampTime;
+    }
+}
+
+
+// the super-magnetofast inflow imposes its wind from the start
+TEST(SuperMagnetofastHybridInflowFactory, refusesARampTime)
+{
+    auto dict         = inflowDict();
+    dict["ramp_time"] = 1.;
+    EXPECT_THROW(create(dict), std::runtime_error);
+}
+
+
+// with neither field fixed nothing reads B: pyphare may leave it out (as for an open face)
+TEST(PrescribedHybridFaceFactory, needsBOnlyWhenAFieldIsFixed)
+{
+    auto withoutB = [](bool const fixedB, bool const fixedE) {
+        PHAREDict dict;
+        dict["type"]    = static_cast<int>(BoundaryType::PrescribedHybridFace);
+        dict["fixed_B"] = fixedB;
+        dict["fixed_E"] = fixedE;
+        addPopulation(dict, "protons", protonN, protonV, protonVth);
+        return dict;
+    };
+    EXPECT_NO_THROW(create(withoutB(false, false)));
+    EXPECT_THROW(create(withoutB(true, false)), std::runtime_error);
+    EXPECT_THROW(create(withoutB(false, true)), std::runtime_error);
+}
+
+
+// ---------------------------------------------------------------- open (hybrid)
+//
+//     one ghost state (OpenFaceState) per face, held by the boundary and shared by the particles
+//     fields      rho -> None, B -> DivergenceFreeTransverseNeumann without the state (plain
+//                 mirror), E -> OpenFaceE
+//     particles   every population -> Open with the state
+//     options     max_amplitude (default 0.2, in (0, 1)),
+//                 reference_inside (an int, cells; default 8, >= 3)
+
+namespace
+{
+PHAREDict openDict()
+{
+    PHAREDict dict;
+    dict["type"] = static_cast<int>(BoundaryType::Open);
+    return dict;
+}
+
+PHAREDict openDictWith(std::string const& key, auto const value)
+{
+    auto dict = openDict();
+    dict[key] = value;
+    return dict;
+}
+} // namespace
+
+
+TEST(HybridOpenFaceFactory, theBoundaryHoldsAGhostStateWithTheFaceNormalAndTheDefaultOptions)
+{
+    auto boundary = create(openDict());
+    ASSERT_NE(boundary, nullptr);
+    EXPECT_EQ(BoundaryType::Open, boundary->getType());
+
+    auto const state = boundary->openFaceState();
+    ASSERT_NE(state, nullptr);
+    EXPECT_EQ(0u, state->normal()); // x-lower
+    EXPECT_DOUBLE_EQ(0.2, state->options().maxAmplitude);
+    EXPECT_EQ(8, state->options().insideBandOffset);
+}
+
+
+TEST(HybridOpenFaceFactory, theOptionsOfTheDictReachTheState)
+{
+    auto dict                = openDict();
+    dict["max_amplitude"]    = 0.1;
+    dict["reference_inside"] = 5;
+    auto const state         = create(dict)->openFaceState();
+    ASSERT_NE(state, nullptr);
+    EXPECT_DOUBLE_EQ(0.1, state->options().maxAmplitude);
+    EXPECT_EQ(5, state->options().insideBandOffset);
+}
+
+
+TEST(HybridOpenFaceFactory, theInsideBandStartsBeyondTheBandOfTheFit)
+{
+    // closer, the two bands would overlap and see the same plasma
+    for (int const offset : {faceSumBandDepth - 1, 0, -1})
+        EXPECT_THROW(create(openDictWith("reference_inside", offset)), std::runtime_error)
+            << offset;
+    EXPECT_NO_THROW(create(openDictWith("reference_inside", faceSumBandDepth)));
+}
+
+
+TEST(HybridOpenFaceFactory, registersTheOpenFaceConditions)
+{
+    auto boundary = create(openDict());
+    EXPECT_EQ(FBC::None, boundary->getFieldCondition(Scalar::rho)->getType());
+    EXPECT_EQ(FBC::DivergenceFreeTransverseNeumann,
+              boundary->getFieldCondition(Vector::B)->getType());
+    EXPECT_EQ(FBC::OpenFaceE, boundary->getFieldCondition(Vector::E)->getType());
+    for (auto const& pop : populations)
+    {
+        auto bc = boundary->getParticleCondition(pop.name);
+        ASSERT_NE(bc, nullptr) << pop.name;
+        EXPECT_EQ(PBC::Open, bc->getType()) << pop.name;
+    }
+}
+
+
+// the B condition ignores the wave of the boundary's own state: ghost B_t = mirror, even with
+// a != 0 (B: plain mirror, see FieldBoundaryConditionDivergenceFreeTransverseNeumann)
+TEST(HybridOpenFaceFactory, theBConditionIsThePlainMirrorWhateverTheWaveOfTheState)
+{
+    auto boundary    = create(openDict());
+    auto const state = boundary->openFaceState();
+    ASSERT_NE(state, nullptr);
+
+    GridLayout1D layout{{0.1}, {nCells}, {0.0}};
+    double const a = 0.1;
+    FaceCellGhost ghost;
+    ghost.a = a;
+    state->set(layout.levelNumber(), {0}, ghost); // 1D: the face is a single cell
+
+    UsableTensorField<1, 1> B{"B", layout, Vector::B};
+    for (std::size_t c = 0; c < 3; ++c)
+        for (std::uint32_t i = 0; i < B[c].shape()[0]; ++i)
+            B[c](i) = interiorValue;
+    // the ghosts of the transverse components only: their mirrors are inside and read 5
+    auto const byQty   = HybridQuantity::componentsQuantities(Vector::B)[1];
+    auto const byStart = layout.physicalStartIndex(byQty, Direction::X);
+    for (std::size_t c = 1; c < 3; ++c)
+        for (std::uint32_t i = 0; i < byStart; ++i)
+            B[c](i) = ghostSentinel;
+
+    boundary->getFieldCondition(Vector::B)->apply(B.super(), BoundaryLocation::XLower,
+                                                  lowerGhostCellBox(), layout, 0.0);
+
+    for (std::size_t c = 1; c < 3; ++c)
+        for (std::uint32_t i = 0; i < byStart; ++i)
+            EXPECT_DOUBLE_EQ(interiorValue, B[c](i)) << "component " << c << ", " << i;
+}
+
+
+TEST(HybridOpenFaceFactory, theNormalOfTheStateIsThatOfTheFace)
+{
+    using Factory2D = BoundaryFactory<GridLayout2D, Field2D>; // fields only: no particle array
+    for (auto const location : {BoundaryLocation::YLower, BoundaryLocation::YUpper})
+    {
+        auto const boundary = Factory2D::create(location, openDict(), scalars, vectors);
+        ASSERT_NE(boundary->openFaceState(), nullptr);
+        EXPECT_EQ(1u, boundary->openFaceState()->normal());
+    }
+}
+
+
+// pyphare refuses them too, but a dict written by hand reaches the C++ directly
+TEST(HybridOpenFaceFactory, refusesMeaninglessOptions)
+{
+    double const nan = std::numeric_limits<double>::quiet_NaN();
+    struct Bad
+    {
+        std::string key;
+        double value;
+    };
+    for (auto const& bad : {Bad{"max_amplitude", 1.0}, Bad{"max_amplitude", 1.5},
+                            Bad{"max_amplitude", 0.0}, Bad{"max_amplitude", nan}})
+    {
+        EXPECT_THROW(create(openDictWith(bad.key, bad.value)), std::runtime_error)
+            << bad.key << " = " << bad.value;
     }
 }
 

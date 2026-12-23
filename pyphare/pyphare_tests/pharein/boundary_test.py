@@ -63,20 +63,15 @@ class TestBoundaryStructural(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "reflective"):
                     boundary.resolve_boundaries(2, domain_boundaries=faces, model_options=models)
 
-    def test_open_refused_when_the_run_has_hybrid_levels(self):
-        # the hybrid open face (ions come back) is still to come: outflow must be asked by name
+    def test_open_and_outflow_are_two_types_for_every_model(self):
         faces = {"xlower": {"type": "open"}, "xupper": {"type": "outflow"}}
-        for models in (["HybridModel"], ["MHDModel", "HybridModel"]):
+        for models in (["HybridModel"], ["MHDModel"], ["MHDModel", "HybridModel"]):
             with self.subTest(models=models):
-                with self.assertRaisesRegex(ValueError, "use 'outflow'"):
-                    boundary.resolve_boundaries(
-                        1, domain_boundaries=faces, model_options=models
-                    )
-        _, resolved = boundary.resolve_boundaries(
-            1, domain_boundaries=faces, model_options=["MHDModel"]
-        )
-        self.assertIsInstance(resolved["xlower"], boundary.OpenBoundary)
-        self.assertIsInstance(resolved["xupper"], boundary.OutflowBoundary)
+                _, resolved = boundary.resolve_boundaries(
+                    1, domain_boundaries=faces, model_options=models
+                )
+                self.assertIsInstance(resolved["xlower"], boundary.OpenBoundary)
+                self.assertIsInstance(resolved["xupper"], boundary.OutflowBoundary)
 
     def test_super_magnetofast_inflow_rejected_by_hybrid_model(self):
         with self.assertRaises(ValueError):
@@ -597,6 +592,101 @@ class TestInflowFunctions(unittest.TestCase):
         self.assertNotIn("bc/B/z", dp.values)
 
 
+class TestPrescribedHybridFaceInputs(unittest.TestCase):
+    """A prescribed-hybrid-face takes the keys of super-magnetofast-hybrid-inflow, plus the
+    flags fixed_B and fixed_E (bools, default False). Its wind may point out of the box."""
+
+    faces = TestSuperMagnetofastHybridInflowInputs.faces
+
+    def _resolve(self, location="xlower", **bc_overrides):
+        bc = {
+            "type": "prescribed-hybrid-face",
+            "velocity": 1.0,
+            "B": [1.0, 0.0, 0.0],
+            "populations": {"protons": {"density": 1.0, "vth": [0.3, 0.3, 0.3]}},
+        }
+        bc.update(bc_overrides)
+        opposite = location[0] + ("upper" if location.endswith("lower") else "lower")
+        return boundary.resolve_boundaries(
+            2,
+            domain_boundaries={location: bc, opposite: {"type": "open"}},
+            model_options=["HybridModel"],
+        )[1][location]
+
+    def _outward(self, location, speed=0.1):
+        v = [0.0, 0.0, 0.0]
+        v["xyz".index(location[0])] = -speed if location.endswith("lower") else speed
+        return v
+
+    def test_defaults(self):
+        bc = self._resolve()
+        self.assertIsInstance(bc, boundary.PrescribedHybridFaceBoundary)
+        self.assertFalse(bc.fixed_B)
+        self.assertFalse(bc.fixed_E)
+
+    def test_outward_wind_accepted_on_every_face(self):
+        for location in self.faces:
+            outward = self._outward(location)
+            with self.subTest(location=location):
+                self.assertEqual(tuple(outward), self._resolve(location, velocity=outward).velocity)
+                pops = {"protons": {"density": 1.0, "vth": [0.3] * 3, "velocity": outward}}
+                bc = self._resolve(location, velocity=None, populations=pops)
+                self.assertEqual(tuple(outward), bc.populations["protons"]["velocity"])
+
+    def test_the_inflow_type_still_refuses_an_outward_wind(self):
+        with self.assertRaisesRegex(ValueError, "must not point out of the box"):
+            self._resolve(
+                type="super-magnetofast-hybrid-inflow", velocity=self._outward("xlower")
+            )
+
+    def test_flags_are_bools(self):
+        bc = self._resolve(fixed_B=True, fixed_E=True)
+        self.assertTrue(bc.fixed_B)
+        self.assertTrue(bc.fixed_E)
+        for key in ("fixed_B", "fixed_E"):
+            for bad in (1, 0, "yes", None):
+                with self.subTest(key=key, bad=bad), self.assertRaises(TypeError):
+                    self._resolve(**{key: bad})
+
+    def test_populate_dict_writes_the_flags(self):
+        class Recorder:
+            def __init__(self):
+                self.values = {}
+
+            def add_enum_int(self, path, enum, member):
+                self.values[path] = member
+
+            def add_double(self, path, val):
+                self.values[path] = val
+
+            def add_bool(self, path, val):
+                self.values[path] = val
+
+        for fixed_B, fixed_E in ((False, False), (False, True), (True, False), (True, True)):
+            with self.subTest(fixed_B=fixed_B, fixed_E=fixed_E):
+                dp = Recorder()
+                self._resolve(fixed_B=fixed_B, fixed_E=fixed_E).populate_dict(dp, "bc", 2)
+                self.assertEqual("prescribed_hybrid_face", dp.values["bc/type"])
+                self.assertIs(fixed_B, dp.values["bc/fixed_B"])
+                self.assertIs(fixed_E, dp.values["bc/fixed_E"])
+                self.assertEqual(1.0, dp.values["bc/B/x"])
+                self.assertEqual(1.0, dp.values["bc/populations/protons/density"])
+
+    def test_ghost_layer_warning_with_an_outward_or_zero_wind(self):
+        def check(velocity):
+            bc = self._resolve(velocity=velocity)
+            boundary.check_ghost_layer_crossing(
+                {"xlower": bc}, time_step=0.01, cells=[20, 20], dl=[0.1, 0.1], interp_order=1
+            )
+
+        with self.assertWarnsRegex(UserWarning, "xlower.*protons"):
+            check(self._outward("xlower", speed=10.0))  # (10 + 3 x 0.3) 0.01 > 0.1
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            check(self._outward("xlower", speed=5.0))  # (5 + 0.9) 0.01 <= 0.1
+            check(0.0)
+
+
 class TestGhostLayerCrossing(unittest.TestCase):
     """A particle must not cross more than the particle ghost layer in one step
     (decision of 2026-11-23: a warning, the run goes on with a too low flux).
@@ -1059,6 +1149,294 @@ class TestMaskLayerVsRefinement(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._check(None, time_step=None, levels=1)
         self._check(None, refinement="tagging", levels=1)  # tagging without levels: fine
+
+
+class _Recorder:
+    """What populate_dict writes, by path."""
+
+    def __init__(self):
+        self.values = {}
+
+    def add_enum_int(self, path, enum, member):
+        self.values[path] = member
+
+    def add_double(self, path, val):
+        self.values[path] = val
+
+    def add_bool(self, path, val):
+        self.values[path] = val
+
+    def add_int(self, path, val):
+        self.values[path] = val
+
+
+class TestOpenFaceGhostState(unittest.TestCase):
+    """The ghost state options of a hybrid open face (IMPL_SPEC_v1, task T9):
+
+    max_amplitude     0 < a_max < 1, default 0.2
+    reference_inside  whole number of cells >= 3, default 8
+    (no other key: the incoming waves are measured against the inside band only)
+    """
+
+    @staticmethod
+    def _resolve(model="HybridModel", **keys):
+        return boundary.resolve_boundaries(
+            2,
+            domain_boundaries={
+                "xlower": {"type": "open", **keys},
+                "xupper": {"type": "open"},
+            },
+            model_options=[model] if isinstance(model, str) else model,
+        )[1]["xlower"]
+
+    def test_defaults(self):
+        bc = self._resolve()
+        self.assertEqual(0.2, bc.max_amplitude)
+        self.assertEqual(8, bc.reference_inside)
+
+    def test_the_amplitude_bound_is_kept_as_a_float(self):
+        bc = self._resolve(max_amplitude=0.1)
+        self.assertEqual(0.1, bc.max_amplitude)
+        self.assertIsInstance(self._resolve(max_amplitude=1 / 4).max_amplitude, float)
+
+    def test_the_reference_is_read_a_whole_number_of_cells_inside(self):
+        self.assertEqual(4, self._resolve(reference_inside=4).reference_inside)
+        self.assertEqual(3, self._resolve(reference_inside=3).reference_inside)
+        self.assertIsInstance(self._resolve(reference_inside=4.0).reference_inside, int)
+        for bad in (2, 0, -1, 2.5, 4.5, True, "8", float("nan"), float("inf")):
+            with (
+                self.subTest(reference_inside=bad),
+                self.assertRaisesRegex(ValueError, "reference_inside.*>= 3"),
+            ):
+                self._resolve(reference_inside=bad)
+
+    def test_bad_values_rejected(self):
+        nan = float("nan")
+        for val in (0.0, 1.0, 1.5, -0.1, nan, True, "0.1"):
+            with (
+                self.subTest(max_amplitude=val),
+                self.assertRaisesRegex(ValueError, "max_amplitude"),
+            ):
+                self._resolve(max_amplitude=val)
+
+    def test_the_keys_of_other_references_are_unknown(self):
+        for key, val in (
+            ("stiffness", 0.5),
+            ("total_pressure", 1.5),
+            ("wave_memory", 4.0),
+            ("fit_memory", 1.0),
+        ):
+            with (
+                self.subTest(key=key),
+                self.assertRaisesRegex(ValueError, "does not take"),
+            ):
+                self._resolve(**{key: val})
+
+    def test_populate_dict_writes_what_cpp_reads(self):
+        dp = _Recorder()
+        self._resolve(max_amplitude=0.1, reference_inside=4).populate_dict(dp, "bc", 2)
+        # the experiment switches are written too, at their defaults
+        self.assertLessEqual(
+            {
+                "bc/type": "open",
+                "bc/max_amplitude": 0.1,
+                "bc/reference_inside": 4,
+            }.items(),
+            dp.values.items(),
+        )
+        self.assertIsInstance(dp.values["bc/reference_inside"], int)
+
+    def test_the_damping_layer_is_still_taken(self):
+        bc = self._resolve(
+            max_amplitude=0.1,
+            damping_layer={"thickness": 10, "nu_max": 0.1},
+        )
+        self.assertEqual(
+            {"thickness": 10, "eta_max": 0.0, "nu_max": 0.1}, bc.damping_layer
+        )
+        dp = _Recorder()
+        bc.populate_dict(dp, "bc", 2)  # the layer goes to Ohm's law, not to the face
+        self.assertFalse(any("damping" in path for path in dp.values))
+
+    def test_hybrid_only_keys_refused_without_a_hybrid_model(self):
+        for keys in (
+            {"max_amplitude": 0.1},
+            {"reference_inside": 4},
+        ):
+            with (
+                self.subTest(keys=keys),
+                self.assertRaisesRegex(ValueError, "HybridModel"),
+            ):
+                self._resolve(model="MHDModel", **keys)
+        self._resolve(model="MHDModel")  # a plain open face stays an MHD face
+        self._resolve(
+            model="MHDModel", max_amplitude=0.2, reference_inside=8
+        )  # the defaults
+        self._resolve(model=["MHDModel", "HybridModel"], reference_inside=4)
+
+
+class TestPrescribedFaceIsTheBaseOfTheInflow(unittest.TestCase):
+    """super-magnetofast-hybrid-inflow is a prescribed-hybrid-face with fixed_B = fixed_E = True
+    (not user keys) and a wind that does not leave the box (review finding 4)."""
+
+    @property
+    def wind(self):
+        return {"protons": {"density": 1.0, "vth": [0.3, 0.3, 0.3]}}
+
+    def _resolve(self, **bc):
+        return boundary.resolve_boundaries(
+            1,
+            domain_boundaries={"xlower": bc, "xupper": {"type": "open"}},
+            model_options=["HybridModel"],
+        )[1]["xlower"]
+
+    def test_the_inflow_is_a_prescribed_face_with_both_fields_fixed(self):
+        bc = self._resolve(
+            type="super-magnetofast-hybrid-inflow",
+            velocity=1.0,
+            B=[1, 0, 0],
+            populations=self.wind,
+        )
+        self.assertIsInstance(bc, boundary.PrescribedHybridFaceBoundary)
+        self.assertTrue(bc.fixed_B)
+        self.assertTrue(bc.fixed_E)
+        prescribed = self._resolve(
+            type="prescribed-hybrid-face",
+            velocity=1.0,
+            B=[1, 0, 0],
+            populations=self.wind,
+        )
+        self.assertNotIsInstance(
+            prescribed, boundary.SuperMagnetofastHybridInflowBoundary
+        )
+
+    def test_the_inflow_takes_no_flags(self):
+        for key in ("fixed_B", "fixed_E"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                self._resolve(
+                    type="super-magnetofast-hybrid-inflow",
+                    velocity=1.0,
+                    B=[1, 0, 0],
+                    populations=self.wind,
+                    **{key: False},
+                )
+
+    def test_the_inflow_requires_B(self):
+        with self.assertRaisesRegex(KeyError, "'B'"):
+            self._resolve(
+                type="super-magnetofast-hybrid-inflow",
+                velocity=1.0,
+                populations=self.wind,
+            )
+
+    def test_a_prescribed_face_needs_B_only_when_a_field_is_fixed(self):
+        bc = self._resolve(
+            type="prescribed-hybrid-face", velocity=-1.0, populations=self.wind
+        )
+        self.assertIsNone(bc.B)
+        dp = _Recorder()
+        bc.populate_dict(dp, "bc", 1)
+        self.assertFalse(any(path.startswith("bc/B/") for path in dp.values))
+        for flag in ("fixed_B", "fixed_E"):
+            with self.subTest(flag=flag), self.assertRaisesRegex(KeyError, "'B'"):
+                self._resolve(
+                    type="prescribed-hybrid-face",
+                    velocity=1.0,
+                    populations=self.wind,
+                    **{flag: True},
+                )
+
+    def test_the_normal_b_check_runs_when_a_field_reads_B(self):
+        from types import SimpleNamespace
+
+        def check(bc):
+            sim = SimpleNamespace(
+                domain_boundaries={"xlower": bc},
+                simulation_domain=lambda: [1.0],
+                cells=[10],
+                dl=[0.1],
+                ndim=1,
+            )
+            # initial B_x = 0.5, the face's B_x = 1: a jump of B_n
+            boundary.check_inflow_normal_b(sim, [lambda x: 0.5 + 0 * x] * 3)
+
+        face = dict(
+            type="prescribed-hybrid-face",
+            velocity=1.0,
+            B=[1, 0, 0],
+            populations=self.wind,
+        )
+        check(self._resolve(**face))  # neither field reads B: no check
+        # fixed_B: a jump of B_n; fixed_E: E = -V x B of another B_n than the box's
+        for flag in ("fixed_B", "fixed_E"):
+            with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "xlower"):
+                check(self._resolve(**face, **{flag: True}))
+        face["type"] = "super-magnetofast-hybrid-inflow"
+        with self.assertRaisesRegex(ValueError, "xlower"):
+            check(self._resolve(**face))
+        # the same B_n as the box: accepted
+        face["B"] = [0.5, 0, 0]
+        check(self._resolve(**face))
+
+
+class TestRampTime(unittest.TestCase):
+    """'ramp_time' of a prescribed-hybrid-face: the drive (E and the bulk velocity of the drawn
+    particles) rises smoothly from 0 over that time. A float >= 0, default 0 (no ramp); not a key
+    of super-magnetofast-hybrid-inflow, whose wind is there from the start."""
+
+    def _resolve(self, **keys):
+        bc = {
+            "type": "prescribed-hybrid-face",
+            "velocity": [0.0, -0.2, 0.0],
+            "B": [1.0, 0.0, 0.0],
+            "populations": {"protons": {"density": 1.0, "vth": [0.3, 0.3, 0.3]}},
+            "fixed_E": True,
+            **keys,
+        }
+        return boundary.resolve_boundaries(
+            2,
+            domain_boundaries={"yupper": bc, "ylower": {"type": "open"}},
+            model_options=["HybridModel"],
+        )[1]["yupper"]
+
+    def test_default_is_no_ramp(self):
+        self.assertEqual(0.0, self._resolve().ramp_time)
+
+    def test_a_ramp_is_kept_as_a_float(self):
+        bc = self._resolve(ramp_time=5)
+        self.assertEqual(5.0, bc.ramp_time)
+        self.assertIsInstance(bc.ramp_time, float)
+
+    def test_bad_ramp_times_rejected(self):
+        for bad in (-1.0, float("nan"), float("inf"), True, "5"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "ramp_time"):
+                self._resolve(ramp_time=bad)
+
+    def test_populate_dict_writes_it(self):
+        for ramp_time in (0.0, 5.0):
+            with self.subTest(ramp_time=ramp_time):
+                dp = _Recorder()
+                self._resolve(ramp_time=ramp_time).populate_dict(dp, "bc", 2)
+                self.assertEqual(ramp_time, dp.values["bc/ramp_time"])
+
+    def test_refused_on_the_super_magnetofast_inflow(self):
+        inflow = {
+            "type": "super-magnetofast-hybrid-inflow",
+            "velocity": [0.0, -0.2, 0.0],
+            "B": [1.0, 0.0, 0.0],
+            "populations": {"protons": {"density": 1.0, "vth": [0.3, 0.3, 0.3]}},
+        }
+
+        def resolve(bc):
+            return boundary.resolve_boundaries(
+                2,
+                domain_boundaries={"yupper": bc, "ylower": {"type": "open"}},
+                model_options=["HybridModel"],
+            )
+
+        resolve(inflow)  # the same face without the key is valid
+        with self.assertRaisesRegex(ValueError, r"does not take \['ramp_time'\]"):
+            resolve({**inflow, "ramp_time": 5.0})
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@
 #include "amr/resources_manager/amr_utils.hpp"
 #include "amr/utilities/boundary/physical_boundary_boxes.hpp"
 
+#include "SAMRAI/hier/HierarchyNeighbors.h"
 #include "SAMRAI/hier/IntVector.h"
 #include "SAMRAI/hier/Patch.h"
 
@@ -22,6 +23,34 @@
 
 namespace PHARE::amr
 {
+
+/**
+ * @brief The boxes of the same-level patches near @p patch, periodic images included, @p patch
+ * itself left out: what a particle boundary condition needs on a refined level to tell a
+ * neighbour's cells from the coarse-fine level-ghost cells (core::ParticleBoundaryData).
+ *
+ * @p neighbors must find every patch whose particle ghost box overlaps that of @p patch:
+ * makeLevelGhostNeighbors (amr_utils.hpp) does. A periodic image of @p patch itself is kept: it is
+ * a neighbour for the cells it covers.
+ */
+template<std::size_t dimension>
+NO_DISCARD std::vector<core::Box<int, dimension>>
+sameLevelNeighbourBoxes(SAMRAI::hier::Patch const& patch,
+                        SAMRAI::hier::HierarchyNeighbors const& neighbors)
+{
+    auto const patchBox = phare_box_from<dimension>(patch.getBox());
+    std::vector<core::Box<int, dimension>> boxes;
+    for (auto const& neighbour :
+         neighbors.getSameLevelNeighbors(patch.getBox(), patch.getPatchLevelNumber()))
+    {
+        auto const box    = phare_box_from<dimension>(neighbour);
+        bool const isSelf = neighbour.getGlobalId() == patch.getGlobalId() and box == patchBox;
+        if (!isSelf)
+            boxes.push_back(box);
+    }
+    return boxes;
+}
+
 
 /**
  * @brief Applies the particle boundary conditions of a population on one patch.
@@ -87,17 +116,21 @@ public:
      *
      * For each box of ghost cells beyond a face, the condition of that face is asked if it acts
      * at @p stage. If not, the box is skipped. So, for example, at the Refill moment only the
-     * inflow faces do something.
+     * inflow faces do something. On a refined level, only the conditions that act there
+     * (actsOnRefinedLevels).
      *
      * @param patch the patch. Nothing happens if it does not touch a physical face.
      * @param stage the moment of the step.
      * @param time the time of the stage (see core::ParticleBoundaryStage).
      * @param dt the duration of the step, 0 outside a step.
      * @param ownership refined levels: the ghost cells @p patch deposits. Null on the root level.
+     * @param sameLevelNeighbours on a refined level, the boxes of the same-level patches near
+     * @p patch (sameLevelNeighbourBoxes); null on the root level.
      */
     void apply(SAMRAI::hier::Patch const& patch, core::ParticleBoundaryStage const stage,
                double const time, double const dt,
-               core::LevelGhostOwnership<dimension> const* const ownership)
+               core::LevelGhostOwnership<dimension> const* const ownership,
+               std::vector<core::Box<int, dimension>> const* sameLevelNeighbours)
     {
         assertIDsSet_();
 
@@ -105,7 +138,7 @@ public:
         // the inflow deposits its stock (corner boxes included: the inflow owns its corners, see
         // PriorityPolicy::InflowThenDirection). The other order counts the corner stock twice.
         for (bool const inflowPass : {false, true})
-            apply_(patch, stage, time, dt, ownership, inflowPass);
+            apply_(patch, stage, time, dt, inflowPass, ownership, sameLevelNeighbours);
     }
 
     /**
@@ -126,8 +159,9 @@ public:
 
 private:
     void apply_(SAMRAI::hier::Patch const& patch, core::ParticleBoundaryStage const stage,
-                double const time, double const dt,
-                core::LevelGhostOwnership<dimension> const* const ownership, bool const inflowPass)
+                double const time, double const dt, bool const inflowPass,
+                core::LevelGhostOwnership<dimension> const* const ownership,
+                std::vector<core::Box<int, dimension>> const* sameLevelNeighbours)
     {
         forEachPhysicalBoundaryBox<dimension>(
             patch, ghostWidth_, boundaryManager_, [&](boundary_box_type const& boundaryBox) {
@@ -148,6 +182,7 @@ private:
                                *field_data_type::getField(patch, densityId_),
                                flux,
                                ownership};
+                data.sameLevelNeighbours = sameLevelNeighbours;
 
                 // from the patch: the layout kept in the data has dx = 1 after a restart (see
                 // FieldRefinePatchStrategy)
