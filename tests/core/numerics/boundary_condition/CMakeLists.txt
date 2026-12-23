@@ -53,3 +53,81 @@ add_executable(${target} test_boundary_factory_hybrid_inflow.cpp)
 target_include_directories(${target} PRIVATE ${GTEST_INCLUDE_DIRS} ${PHARE_PROJECT_DIR})
 target_link_libraries(${target} PRIVATE phare_core cppdict ${GTEST_LIBS})
 add_no_mpi_phare_test(${target} ${CMAKE_CURRENT_BINARY_DIR})
+
+
+
+
+set(target test-ballistic-advance)
+add_executable(${target} test_ballistic_advance.cpp)
+target_include_directories(${target} PRIVATE ${GTEST_INCLUDE_DIRS} ${PHARE_PROJECT_DIR})
+target_link_libraries(${target} PRIVATE phare_core ${GTEST_LIBS})
+add_no_mpi_phare_test(${target} ${CMAKE_CURRENT_BINARY_DIR})
+
+
+
+
+set(target test-open-face-ghost-state)
+add_executable(${target} test_open_face_ghost_state.cpp)
+target_include_directories(${target} PRIVATE ${GTEST_INCLUDE_DIRS} ${PHARE_PROJECT_DIR})
+target_link_libraries(${target} PRIVATE phare_core ${GTEST_LIBS})
+add_no_mpi_phare_test(${target} ${CMAKE_CURRENT_BINARY_DIR})
+
+
+
+
+set(target test-field-bc-open-face)
+add_executable(${target} test_field_boundary_conditions_open_face.cpp)
+target_include_directories(${target} PRIVATE ${GTEST_INCLUDE_DIRS} ${PHARE_PROJECT_DIR})
+target_link_libraries(${target} PRIVATE phare_core cppdict ${GTEST_LIBS})
+add_no_mpi_phare_test(${target} ${CMAKE_CURRENT_BINARY_DIR})
+
+
+
+
+set(target test-particle-bc-open)
+add_executable(${target} test_particle_boundary_conditions_open.cpp)
+target_include_directories(${target} PRIVATE ${GTEST_INCLUDE_DIRS} ${PHARE_PROJECT_DIR})
+target_link_libraries(${target} PRIVATE phare_core cppdict ${GTEST_LIBS})
+add_no_mpi_phare_test(${target} ${CMAKE_CURRENT_BINARY_DIR})
+
+
+
+
+set(target test-open-face-fit)
+add_executable(${target} test_open_face_fit.cpp)
+target_include_directories(${target} PRIVATE ${GTEST_INCLUDE_DIRS} ${PHARE_PROJECT_DIR})
+target_link_libraries(${target} PRIVATE phare_core cppdict ${GTEST_LIBS})
+add_no_mpi_phare_test(${target} ${CMAKE_CURRENT_BINARY_DIR})
+
+
+
+
+set(target test-boundary-ramp)
+add_executable(${target} test_ramp.cpp)
+target_include_directories(${target} PRIVATE ${GTEST_INCLUDE_DIRS} ${PHARE_PROJECT_DIR})
+target_link_libraries(${target} PRIVATE phare_core ${GTEST_LIBS})
+add_no_mpi_phare_test(${target} ${CMAKE_CURRENT_BINARY_DIR})
+
+
+
+
+set(target test-open-face-domain)
+add_executable(${target} test_open_face_domain.cpp)
+target_include_directories(${target} PRIVATE ${GTEST_INCLUDE_DIRS} ${PHARE_PROJECT_DIR})
+target_link_libraries(${target} PRIVATE phare_core cppdict ${GTEST_LIBS})
+add_no_mpi_phare_test(${target} ${CMAKE_CURRENT_BINARY_DIR})
+
+
+
+
+set(target test-open-face-alfven)
+add_executable(${target} test_open_face_alfven.cpp)
+target_include_directories(${target} PRIVATE ${GTEST_INCLUDE_DIRS} ${PHARE_PROJECT_DIR})
+target_link_libraries(${target} PRIVATE phare_core cppdict ${GTEST_LIBS})
+add_no_mpi_phare_test(${target} ${CMAKE_CURRENT_BINARY_DIR})
+
+set(target test-daughton-injection)
+add_executable(${target} test_daughton_injection.cpp)
+target_include_directories(${target} PRIVATE ${GTEST_INCLUDE_DIRS} ${PHARE_PROJECT_DIR})
+target_link_libraries(${target} PRIVATE phare_core cppdict ${GTEST_LIBS})
+add_no_mpi_phare_test(${target} ${CMAKE_CURRENT_BINARY_DIR})

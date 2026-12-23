@@ -7,6 +7,7 @@
 #include "core/utilities/point/point.hpp"
 #include "core/numerics/boundary_condition/face_profile.hpp"
 #include "core/numerics/boundary_condition/field_boundary_condition.hpp"
+#include "core/numerics/boundary_condition/ramp.hpp"
 
 #include <array>
 #include <cstddef>
@@ -25,6 +26,7 @@ enum class DirichletExtrapolation : std::uint8_t { Constant = 0, Linear = 1 };
  * linearly through the boundary value or as a constant equal to it. The imposed value is, per
  * component for a tensor field, a number or values that depend on the position and the time
  * (FaceProfile, evaluated at the ghost nodes at the time the condition is applied at).
+ * An optional Ramp of the time multiplies it (the drive of a driven face starts smoothly).
  *
  * @tparam ScalarOrTensorFieldT Type of the field or tensor field.
  * @tparam GridLayoutT Grid layout configuration.
@@ -54,8 +56,8 @@ public:
         , extrapolation_{extrapolation} {};
 
     FieldBoundaryConditionDirichlet(std::array<value_type, N> const& value,
-                                    DirichletExtrapolation extrapolation)
-        : FieldBoundaryConditionDirichlet{uniformProfiles<dimension>(value), extrapolation}
+                                    DirichletExtrapolation extrapolation, Ramp const ramp = {})
+        : FieldBoundaryConditionDirichlet{uniformProfiles<dimension>(value), extrapolation, ramp}
     {
     }
 
@@ -66,9 +68,10 @@ public:
     }
 
     FieldBoundaryConditionDirichlet(std::array<profile_type, N> const& value,
-                                    DirichletExtrapolation extrapolation)
+                                    DirichletExtrapolation extrapolation, Ramp const ramp = {})
         : value_{value}
         , extrapolation_{extrapolation}
+        , ramp_{ramp}
     {
         // a value that varies is evaluated at the ghost nodes; the linear extrapolation needs it
         // on the boundary itself
@@ -98,6 +101,9 @@ public:
 
         std::size_t const iDir = static_cast<std::size_t>(direction);
 
+        // each stage fills the ghosts at its own time, so it imposes the value of that time
+        value_type const rampFactor = ramp_.factor(time);
+
         for_N<N>([&](auto i) {
             field_type& field            = std::get<i>(fields);
             QtyCentering const centering = GridLayoutT::centering(field.physicalQuantity())[iDir];
@@ -116,15 +122,17 @@ public:
             if (imposedProfile.isUniform())
             {
                 value_type const value = imposedProfile.uniformValue();
-                for_each_point(fieldBox, [&](auto const& index) { extrapolate(index, value); });
+                for_each_point(fieldBox,
+                               [&](auto const& index) { extrapolate(index, rampFactor * value); });
             }
             else
             {
                 // one value per node, read back in the order nodesOf_ listed the nodes
                 auto const values = imposedProfile.at(nodesOf_(field, fieldBox, gridLayout), time);
                 std::size_t node  = 0;
-                for_each_point(fieldBox,
-                               [&](auto const& index) { extrapolate(index, values[node++]); });
+                for_each_point(fieldBox, [&](auto const& index) {
+                    extrapolate(index, rampFactor * values[node++]);
+                });
             }
         });
     }
@@ -143,6 +151,7 @@ private:
 
     std::array<profile_type, N> value_{};
     DirichletExtrapolation extrapolation_{DirichletExtrapolation::Linear};
+    Ramp ramp_{}; //!< none by default: the value is imposed from the start
 
 }; // class FieldBoundaryConditionDirichlet
 

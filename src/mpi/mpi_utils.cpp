@@ -54,6 +54,30 @@ void sumInPlace(std::vector<double>& values)
 }
 
 
+std::vector<double> gatherOn(int const root, std::vector<double> const& local)
+{
+    bool const isRoot = rank() == root;
+    int const count   = static_cast<int>(local.size());
+    std::vector<int> counts(isRoot ? size() : 0);
+    MPI_Gather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, root, MPI_COMM_WORLD);
+
+    auto const displs = core::displacementFrom(counts);
+    std::vector<double> all(isRoot ? displs.back() + counts.back() : 0);
+    MPI_Gatherv(local.data(), count, MPI_DOUBLE, all.data(), counts.data(), displs.data(),
+                MPI_DOUBLE, root, MPI_COMM_WORLD);
+    return all;
+}
+
+
+void broadcastFrom(int const root, std::vector<double>& values)
+{
+    int count = static_cast<int>(values.size());
+    MPI_Bcast(&count, 1, MPI_INT, root, MPI_COMM_WORLD);
+    values.resize(count);
+    MPI_Bcast(values.data(), count, MPI_DOUBLE, root, MPI_COMM_WORLD);
+}
+
+
 bool any(bool b)
 {
     int global_sum, local_sum = static_cast<int>(b);

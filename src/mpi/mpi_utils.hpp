@@ -31,6 +31,13 @@ NO_DISCARD double min(double const local);
 //! sums @p values element by element over every rank, in place (MPI collective)
 void sumInPlace(std::vector<double>& values);
 
+//! @p local of every rank, one after the other in rank order, on rank @p root; empty on the others
+//! (MPI collective)
+NO_DISCARD std::vector<double> gatherOn(int const root, std::vector<double> const& local);
+
+//! @p values of rank @p root on every rank, resized as needed (MPI collective)
+void broadcastFrom(int const root, std::vector<double>& values);
+
 NO_DISCARD bool any(bool);
 NO_DISCARD bool any_errors();
 void log_error(std::string const key, std::string const val);

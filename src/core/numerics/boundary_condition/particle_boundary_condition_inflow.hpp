@@ -5,6 +5,7 @@
 #include "core/data/ions/particle_initializers/maxwellian_particle_initializer.hpp"
 #include "core/numerics/boundary_condition/face_profile.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
+#include "core/numerics/boundary_condition/ramp.hpp"
 #include "core/numerics/interpolator/interpolator.hpp"
 #include "core/numerics/moments/moments.hpp"
 #include "core/utilities/random.hpp"
@@ -34,6 +35,8 @@ namespace PHARE::core
  * from the population, the number of particles per cell and the random seed. Each quantity of
  * the plasma is a number, or depends on the position and the time (FaceProfile): the stock of a
  * cell, drawn at time t, is the Maxwellian of the plasma at the centre of that cell at t.
+ * With a Ramp (a driven face that starts smoothly), the bulk velocity drawn at time t is
+ * factor(t) x the profile; density and thermal velocity are not ramped.
  *
  *     Init              draw the stock in the box
  *     PredictedRefill   draw the stock of the new time in the box, in a temp stock (the real one
@@ -81,14 +84,16 @@ public:
      * @param velocity inflow bulk velocity (x, y, z).
      * @param thermalVelocity inflow thermal velocity (x, y, z).
      * @param population the population: name, particles per cell, seed.
+     * @param ramp the rise of the bulk velocity from 0; none by default: full velocity at once.
      */
     ParticleBoundaryConditionInflow(profile_type const& density,
                                     std::array<profile_type, 3> const& velocity,
                                     std::array<profile_type, 3> const& thermalVelocity,
-                                    ParticleBoundaryInfo const& population)
+                                    ParticleBoundaryInfo const& population, Ramp const ramp = {})
         : density_{density}
         , velocity_{velocity}
         , thermalVelocity_{thermalVelocity}
+        , ramp_{ramp}
         , nbrParticlesPerCell_{population.nbrParticlesPerCell}
         , seed_{MaxwellianParticleInitializer<ParticleArrayT, GridLayoutT>::baseSeed(
               population.seed)}
@@ -105,10 +110,10 @@ public:
     //! a uniform plasma: the same Maxwellian in every cell, at every time
     ParticleBoundaryConditionInflow(double const density, std::array<double, 3> const& velocity,
                                     std::array<double, 3> const& thermalVelocity,
-                                    ParticleBoundaryInfo const& population)
+                                    ParticleBoundaryInfo const& population, Ramp const ramp = {})
         : ParticleBoundaryConditionInflow{
               profile_type{density}, uniformProfiles<Super::dimension>(velocity),
-              uniformProfiles<Super::dimension>(thermalVelocity), population}
+              uniformProfiles<Super::dimension>(thermalVelocity), population, ramp}
     {
     }
 
@@ -119,6 +124,7 @@ public:
         return thermalVelocity_;
     }
     NO_DISCARD std::uint32_t nbrParticlesPerCell() const { return nbrParticlesPerCell_; }
+    NO_DISCARD Ramp const& ramp() const { return ramp_; }
 
     /** @brief Inflow acts at every stage but StepStart. */
     bool actsAt(ParticleBoundaryStage const stage) const override
@@ -137,8 +143,7 @@ public:
 
     void apply(ParticleBoundaryStage const stage, data_type& data,
                BoundaryLocation const /*location*/, Box<int, Super::dimension> const& ghostBox,
-               GridLayoutT const& gridLayout, double const time,
-               double const /*dt*/) override
+               GridLayoutT const& gridLayout, double const time, double const /*dt*/) override
     {
         auto& stock = data.levelGhostParticles;
 
@@ -254,7 +259,9 @@ private:
         MaxwellianPerCell plasma{.n = density_.at(centres, time), .V = {}, .Vth = {}};
         for (std::size_t c = 0; c < 3; ++c)
         {
-            plasma.V[c]   = velocity_[c].at(centres, time);
+            plasma.V[c] = velocity_[c].at(centres, time);
+            for (auto& V : plasma.V[c])
+                V *= ramp_.factor(time);
             plasma.Vth[c] = thermalVelocity_[c].at(centres, time);
         }
         refuseMeaninglessValuesIn_(plasma);
@@ -336,6 +343,7 @@ private:
     profile_type density_;
     std::array<profile_type, 3> velocity_;
     std::array<profile_type, 3> thermalVelocity_;
+    Ramp ramp_;
     std::uint32_t nbrParticlesPerCell_;
     std::uint64_t seed_;          //!< key base, drawn once if the population has no seed
     std::string populationName_;  //!< for the error messages

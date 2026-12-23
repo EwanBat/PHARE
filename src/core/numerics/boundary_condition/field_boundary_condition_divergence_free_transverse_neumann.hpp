@@ -20,6 +20,10 @@ namespace PHARE::core
  * On the transverse components the ghost value mirrors the first interior value (zero normal
  * gradient): B(index) = B(mirror). The normal component is then set so that div B = 0.
  *
+ * It is also the B condition of the hybrid open face, unscaled on purpose: a ghost B_t = (1 + a)
+ * B(mirror) with B_n != 0 is a current sheet on the face nodes, J_t = (a / dx) n x B_t, whose Hall
+ * field rotates B_t in the last cell and grows. The incoming wave is carried by the particles.
+ *
  * @warning Only valid for vector fields with the same centering as the magnetic field.
  *
  * @tparam VecFieldT Type of the vector field.

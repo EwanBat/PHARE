@@ -26,6 +26,7 @@ enum class ParticleBoundaryConditionType : int {
     Reflective,
     Outflow,
     Inflow,
+    Open,
 };
 
 
@@ -256,6 +257,11 @@ struct ParticleBoundaryData
 
     //! refined levels: the ghost cells this patch deposits. Null on the root level
     LevelGhostOwnership<ParticleArrayT::dimension> const* levelGhostOwnership = nullptr;
+    //! on a refined level: the boxes of the same-level patches near this one (periodic images
+    //! included, this patch left out), so that a condition tells a neighbour's cells from the
+    //! coarse-fine level-ghost cells around the patch. Null on the root level, where every cell
+    //! around a patch is a neighbour's or beyond a physical face.
+    std::vector<Box<int, ParticleArrayT::dimension>> const* sameLevelNeighbours = nullptr;
 };
 
 
