@@ -82,7 +82,7 @@ def run(name, thermal, Te, refined, mask_layer=None, restart_options=None):
                 "populations": {"protons": {"density": 1.0, "vth": (thermal,) * 3}},
                 **masked,
             },
-            "xupper": {"type": "open"},
+            "xupper": {"type": "outflow"},
         },
         diag_options={
             "format": "phareh5",
