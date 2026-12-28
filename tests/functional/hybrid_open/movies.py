@@ -1,5 +1,5 @@
 """
-Movies of the open-boundary functional runs (Nicolas: one artifact with movies and each test explained).
+Movies of the open-boundary functional runs.
 
     render_frames(frames_dir, count, draw)   one PNG per frame, draw(fig, k) fills a fresh figure
     assemble(frames_dir, mp4)                ffmpeg if installed (H.264, yuv420p, even sizes); else the PNGs stay

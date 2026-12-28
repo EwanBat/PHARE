@@ -1,6 +1,5 @@
-// Tests of the open-face particle condition (particle_boundary_condition_open.hpp): without a
-// ghost state it is the old stub (particles leave, strays handed over); with one it keeps a
-// private reservoir beyond the face (IMPL_SPEC_v1 section 1.5, tasks T7, T8, T12).
+// Tests of the open-face particle condition (particle_boundary_condition_open.hpp): particles
+// leave, others come in, counted from the inward flux of the face's ghost state.
 //
 // The updater is played by hand: a straight push (E = B = 0) of the domain particles, leavers
 // dropped, then the deposit of the domain, in the order SolverPPC calls the stages.
@@ -50,11 +49,10 @@ daughton::Moments maxwellianGhost(double const n, std::array<double, 3> const& U
 
 //! a face (normal x) whose every cell of @p faceCells holds @p ghost, with no wave (a = 0)
 template<std::size_t dim>
-std::shared_ptr<OpenFaceState<dim>>
-uniformState(daughton::Moments const& ghost, Box<int, dim> const& faceCells,
-             OpenFaceOptions const options = {.maxAmplitude = 0.2})
+std::shared_ptr<OpenFaceState<dim>> uniformState(daughton::Moments const& ghost,
+                                                 Box<int, dim> const& faceCells)
 {
-    auto state = std::make_shared<OpenFaceState<dim>>(options, xNormal);
+    auto state = std::make_shared<OpenFaceState<dim>>(OpenFaceOptions{}, xNormal);
     for_each_point(faceCells, [&](auto const& cell) {
         state->set(0, cell.toArray(), FaceCellGhost{.a = 0., .cf = 0., .populations = {ghost}});
     });
@@ -171,11 +169,9 @@ struct OpenFace2D : testing::Test
     Box<int, 2> const upperGhostBox{{nX, -1}, {nX, nY}};
     Box<int, 2> const faceCells{{0, -2}, {0, nY + 2}};
 
-    OpenT make(daughton::Moments const& ghost,
-               OpenFaceOptions const options = {.maxAmplitude = 0.2}) const
+    OpenT make(daughton::Moments const& ghost) const
     {
-        return OpenT{ParticleBoundaryInfo{"protons", ppc, 7},
-                     uniformState<2>(ghost, faceCells, options), 0};
+        return OpenT{ParticleBoundaryInfo{"protons", ppc, 7}, uniformState<2>(ghost, faceCells), 0};
     }
 
     struct Moments
@@ -298,65 +294,21 @@ TEST_F(OpenFace2D, atLevelCreationMomentsDepositsTheGhostLayerOnly)
 }
 
 
-// ---------------------------------------------------------------- T8: the inward flux
+// ---------------------------------------------------------------- the inward flux
 
-TEST_F(OpenFace2D, theEntrantsCarryTheMaxwellianInwardFluxOnBothFaces)
+// the count follows the flux exactly (one remainder per face
+// cell), the momentum within the noise of the velocities only
+TEST_F(OpenFace2D, theEntrantsCarryTheInwardFluxToTheRemainderOnBothFaces)
 {
     int const steps = 200;
     for (auto const location : {BoundaryLocation::XLower, BoundaryLocation::XUpper})
     {
         double const inward = location == BoundaryLocation::XLower ? 1. : -1.;
-        // drift toward the inside: +vth (in), 0, -vth (out)
         for (double const driftIn : {vth[0], 0., -vth[0]})
         {
             SCOPED_TRACE("location " + std::to_string(static_cast<int>(location)) + ", drift in "
                          + std::to_string(driftIn));
             auto open = make(maxwellianGhost(density, {inward * driftIn, 0.2, 0.}, vth));
-            Arrays arrays{particleBox};
-            Moments moments{layout};
-
-            Entrants total;
-            for (int k = 0; k < steps; ++k)
-            {
-                auto const result = step(open, arrays, moments, 0.5 + k * dt, location);
-                for (auto const& particle : arrays.domain)
-                {
-                    EXPECT_TRUE(isIn(particle.iCell, layout.AMRBox()));
-                }
-                total += result.own;
-                total += result.strays;
-            }
-
-            // per face cell and step: Gamma dt / (w dx) particles of weight w = n / ppc
-            double const cellsSteps = static_cast<double>(nY * steps);
-            double const expectedCount
-                = cellsSteps * ppc * dt / dx * inwardNumberFlux(driftIn, vth[0]);
-            double const expectedMomentum
-                = cellsSteps * density * dt / dx * inwardMomentumFlux(driftIn, vth[0]);
-
-            ASSERT_GT(total.count, 0u);
-            EXPECT_NEAR(expectedCount, static_cast<double>(total.count),
-                        3. * std::sqrt(expectedCount));
-            EXPECT_NEAR(expectedMomentum, total.momentum, 3. * std::sqrt(total.momentumSquares));
-        }
-    }
-}
-
-
-// 2026-12-18 (Bataille), flux_counter: the count follows the flux exactly (one remainder per face
-// cell), the momentum within the noise of the velocities only
-TEST_F(OpenFace2D, withTheFluxCounterTheEntrantsCarryTheInwardFluxToTheRemainder)
-{
-    int const steps = 200;
-    for (auto const location : {BoundaryLocation::XLower, BoundaryLocation::XUpper})
-    {
-        double const inward = location == BoundaryLocation::XLower ? 1. : -1.;
-        for (double const driftIn : {vth[0], 0., -vth[0]})
-        {
-            SCOPED_TRACE("location " + std::to_string(static_cast<int>(location)) + ", drift in "
-                         + std::to_string(driftIn));
-            auto open = make(maxwellianGhost(density, {inward * driftIn, 0.2, 0.}, vth),
-                             {.maxAmplitude = 0.2, .fluxCounter = true});
             Arrays arrays{particleBox};
             Moments moments{layout};
 
@@ -392,10 +344,7 @@ TEST_F(OpenFace2D, withTheFluxCounterTheEntrantsCarryTheInwardFluxToTheRemainder
 // same number of particles in, but not at the same steps
 TEST_F(OpenFace2D, theCountersRestoredFromTheirMemoryGoOnWithTheSameEntrants)
 {
-    auto const makeOne = [&] {
-        return make(maxwellianGhost(density, {0.1, 0., 0.}, vth),
-                    {.maxAmplitude = 0.2, .fluxCounter = true});
-    };
+    auto const makeOne  = [&] { return make(maxwellianGhost(density, {0.1, 0., 0.}, vth)); };
     auto const entrants = [&](auto& open, int const from, int const to) {
         Arrays arrays{particleBox};
         Moments moments{layout};
@@ -418,7 +367,7 @@ TEST_F(OpenFace2D, theCountersRestoredFromTheirMemoryGoOnWithTheSameEntrants)
 }
 
 
-// ---------------------------------------------------------------- T8: strays
+// ---------------------------------------------------------------- strays
 
 TEST_F(OpenFace2D, aStrayIsDepositedOnceAndHandedOverOnce)
 {
@@ -458,7 +407,7 @@ TEST_F(OpenFace2D, aStrayIsDepositedOnceAndHandedOverOnce)
 }
 
 
-// ---------------------------------------------------------------- T8: 1 patch or 2 patches
+// ---------------------------------------------------------------- 1 patch or 2 patches
 
 namespace
 {
@@ -508,9 +457,10 @@ struct PatchAlongTheFace
 
 TEST_F(OpenFace2D, onePatchAlongTheFaceGivesWhatTwoPatchesGive)
 {
-    // same keys (seed, time, population, level, ghost cell): the same particles come in, whatever
-    // the patch that draws them. What one patch takes in its cells, the other two take in their
-    // own cells or hand over as strays
+    // same keys (seed, time, population, level, ghost cell) and same counts (a counter starts at a
+    // remainder drawn from its key): the same particles come in, whatever the patch that draws
+    // them. What one patch takes in its cells, the other two take in their own cells or hand over
+    // as strays
     auto const state = uniformState<2>(maxwellianGhost(density, {0.5, 2., 0.}, vth), faceCells);
     PatchAlongTheFace whole{Box<int, 2>{{0, 0}, {nX - 1, nY - 1}}, state};
     PatchAlongTheFace lower{Box<int, 2>{{0, 0}, {nX - 1, nY / 2 - 1}}, state};
@@ -548,37 +498,7 @@ TEST_F(OpenFace2D, onePatchAlongTheFaceGivesWhatTwoPatchesGive)
 }
 
 
-// 2026-12-20 (Bataille), flux_counter: same keys, same counts (a counter starts at a remainder
-// drawn from its key), so one patch and two patches still take in the same particles
-TEST_F(OpenFace2D, withTheFluxCounterOnePatchAlongTheFaceGivesWhatTwoPatchesGive)
-{
-    auto const state = uniformState<2>(maxwellianGhost(density, {0.5, 2., 0.}, vth), faceCells,
-                                       OpenFaceOptions{.maxAmplitude = 0.2, .fluxCounter = true});
-    PatchAlongTheFace whole{Box<int, 2>{{0, 0}, {nX - 1, nY - 1}}, state};
-    PatchAlongTheFace lower{Box<int, 2>{{0, 0}, {nX - 1, nY / 2 - 1}}, state};
-    PatchAlongTheFace upper{Box<int, 2>{{0, nY / 2}, {nX - 1, nY - 1}}, state};
-
-    Entrants wholeIn, wholeStrays, halvesIn, halvesStrays;
-    for (int k = 0; k < 20; ++k)
-    {
-        double const time = 0.5 + k * dt;
-        for (auto* patch : {&whole, &lower, &upper})
-            patch->step(time);
-        wholeIn.add(whole.arrays.domain, 1.);
-        wholeStrays.add(whole.arrays.patchGhost, 1.);
-        for (auto* half : {&lower, &upper})
-        {
-            halvesIn.add(half->arrays.domain, 1.);
-            halvesStrays.add(half->arrays.patchGhost, 1.);
-        }
-    }
-    ASSERT_GT(wholeIn.count, 0u);
-    EXPECT_EQ(wholeIn.count + wholeStrays.count, halvesIn.count + halvesStrays.count);
-    EXPECT_NEAR(wholeIn.weight + wholeStrays.weight, halvesIn.weight + halvesStrays.weight, 1e-12);
-}
-
-
-// ---------------------------------------------------------------- floors and T12
+// ---------------------------------------------------------------- a population absent, or cold
 
 TEST_F(OpenFace2D, aGhostStateWithNoPopulationDrawsAndDepositsNothing)
 {
@@ -595,43 +515,16 @@ TEST_F(OpenFace2D, aGhostStateWithNoPopulationDrawsAndDepositsNothing)
         EXPECT_EQ(0u, arrays.domain.size());
         EXPECT_EQ(0u, arrays.patchGhost.size());
         EXPECT_EQ(0., totalOf(moments.rho));
-        EXPECT_FALSE(open.depthWarningIssued());
     }
 }
 
-TEST_F(OpenFace2D, aColdPopulationIsDrawnAsABeamAtItsBulkVelocity)
-{
-    // P = 0 (vth = 0): every particle has v = U exactly. The values are exact in binary, so the
-    // ghost state is exactly the one set. The beam moves 0.05 cell along
-    // x per step: about 5 entrants per row
-    std::array<double, 3> const U{0.5, -0.25, 0.125};
-    auto open = make(maxwellianGhost(density, U, {0., 0., 0.}));
-    Arrays arrays{particleBox};
-    Moments moments{layout};
-    for (auto const stage :
-         {Stage::StepStart, Stage::PredictedMoments, Stage::Refill, Stage::Moments, Stage::Leavers})
-        apply(open, stage, arrays, moments, 0.5);
-
-    ASSERT_GT(arrays.domain.size(), 0u);
-    for (auto const& entrant : arrays.domain)
-    {
-        EXPECT_EQ(U, entrant.v);
-    }
-    for (auto const& stray : arrays.patchGhost)
-    {
-        EXPECT_EQ(U, stray.v);
-    }
-    EXPECT_GT(totalOf(moments.rho), 0.);
-}
-
-// 2026-12-20 (Bataille), flux_counter: a cold population (Vt = 0) is a beam; its flux n U_in
+// a cold population (Vt = 0) is a beam; its flux n U_in
 // gives ppc U dt / dx = 5 whole particles per face cell and step, all at the bulk velocity
 // (Daughton's formulas alone would give 0 / 0 and an endless count)
-TEST_F(OpenFace2D, withTheFluxCounterAColdPopulationIsABeamOfTheExactFlux)
+TEST_F(OpenFace2D, aColdPopulationIsABeamOfTheExactFlux)
 {
     std::array<double, 3> const U{0.5, -0.25, 0.125};
-    auto open = make(maxwellianGhost(density, U, {0., 0., 0.}),
-                     OpenFaceOptions{.maxAmplitude = 0.2, .fluxCounter = true});
+    auto open = make(maxwellianGhost(density, U, {0., 0., 0.}));
     Arrays arrays{particleBox};
     Moments moments{layout};
     auto const result = step(open, arrays, moments, 0.5, BoundaryLocation::XLower);
@@ -648,29 +541,9 @@ TEST_F(OpenFace2D, withTheFluxCounterAColdPopulationIsABeamOfTheExactFlux)
 }
 
 
-TEST_F(OpenFace2D, aStateTooHotForTheReservoirDepthIsWarnedOnce)
-{
-    // (|u_n| + 3 vth) dt / dx = (0.5 + 60) 0.01 / 0.1 = 6 cells, the reservoir is 1 cell deep
-    auto hot  = make(maxwellianGhost(density, {0.5, 0., 0.}, {20., 20., 20.}));
-    auto mild = make(maxwellianGhost(density, {0.5, 0., 0.}, vth)); // (0.5 + 3) 0.1 = 0.35
-    Arrays arrays{particleBox};
-    Moments moments{layout};
-
-    CerrCapture warnings;
-    for (int k = 0; k < 3; ++k)
-    {
-        apply(hot, Stage::StepStart, arrays, moments, 0.5 + k * dt);
-        apply(mild, Stage::StepStart, arrays, moments, 0.5 + k * dt);
-    }
-    EXPECT_TRUE(hot.depthWarningIssued());
-    EXPECT_FALSE(mild.depthWarningIssued());
-    EXPECT_EQ(1u, warnings.occurrencesOf("WARNING open boundary"));
-}
-
-
-// ======================================================================== T7, orders 1, 2, 3
-// The face must work at every order: the particle ghost width (reservoir depth) is 1 cell at
-// order 1 and 2 at orders 2 and 3, and the deposit stencil has order + 1 nodes.
+// ======================================================================== orders 1, 2, 3
+// The face must work at every order: the particle ghost width (depth of the ghost layer) is 1 cell
+// at order 1 and 2 at orders 2 and 3, and the deposit stencil has order + 1 nodes.
 
 template<typename Order>
 struct OpenOrder2D : testing::Test
@@ -819,7 +692,8 @@ TYPED_TEST(OpenOrder2D, theGhostLayerFillsEveryParticleGhostCellInFrontOfTheOwnC
 
 // ======================================================================== 1D and 3D
 
-TEST(OpenFace1D, theEntrantsCarryTheMaxwellianInwardFlux)
+// 1D: one face cell, the count is the flux to the remainder
+TEST(OpenFace1D, theEntrantsCarryTheInwardFluxToTheRemainder)
 {
     using OpenT    = ParticleBoundaryConditionOpen<ParticleArray<1>, Field1D, GridLayout1D>;
     double const n = 1., dx = 0.2, dt = 0.02, driftIn = -0.2;
@@ -827,44 +701,6 @@ TEST(OpenFace1D, theEntrantsCarryTheMaxwellianInwardFlux)
     std::uint32_t const ppc = 50;
     OpenT open{ParticleBoundaryInfo{"protons", ppc, 3},
                uniformState<1>(maxwellianGhost(n, {driftIn, 0., 0.}, vth), Box<int, 1>{{0}, {0}}),
-               0};
-
-    GridLayout1D layout{{dx}, {nCells}, {0.0}};
-    ParticleArray<1> domain{grow(layout.AMRBox(), 2)}, patchGhost{grow(layout.AMRBox(), 2)},
-        stock{grow(layout.AMRBox(), 2)};
-    Grid1D rho{"rho", HybridQuantity::Scalar::rho, layout.allocSize(HybridQuantity::Scalar::rho)};
-    UsableTensorField<1, 1> F{"F", layout, HybridQuantity::Vector::V};
-    OpenT::data_type data{domain, patchGhost, stock, *(&rho), F};
-    Box<int, 1> const ghostBox{{-1}, {-1}};
-
-    int const steps = 500;
-    Entrants total;
-    for (int k = 0; k < steps; ++k)
-    {
-        domain.clear();
-        double const time = k * dt;
-        for (auto const stage : {ParticleBoundaryStage::StepStart, ParticleBoundaryStage::Refill,
-                                 ParticleBoundaryStage::Moments, ParticleBoundaryStage::Leavers})
-            open.apply(stage, data, BoundaryLocation::XLower, ghostBox, layout,
-                       stage == ParticleBoundaryStage::StepStart ? time : time + dt, dt);
-        total.add(domain, 1.);
-    }
-    EXPECT_EQ(0u, patchGhost.size()); // no neighbour along a 1D face
-    double const expected
-        = static_cast<double>(steps) * ppc * dt / dx * inwardNumberFlux(driftIn, vth[0]);
-    EXPECT_NEAR(expected, static_cast<double>(total.count), 3. * std::sqrt(expected));
-}
-
-// 2026-12-20 (Bataille), flux_counter in 1D: one face cell, the count is the flux to the remainder
-TEST(OpenFace1D, withTheFluxCounterTheEntrantsCarryTheInwardFluxToTheRemainder)
-{
-    using OpenT    = ParticleBoundaryConditionOpen<ParticleArray<1>, Field1D, GridLayout1D>;
-    double const n = 1., dx = 0.2, dt = 0.02, driftIn = -0.2;
-    std::array<double, 3> const vth{0.7, 0.7, 0.7};
-    std::uint32_t const ppc = 50;
-    OpenT open{ParticleBoundaryInfo{"protons", ppc, 3},
-               uniformState<1>(maxwellianGhost(n, {driftIn, 0., 0.}, vth), Box<int, 1>{{0}, {0}},
-                               OpenFaceOptions{.maxAmplitude = 0.2, .fluxCounter = true}),
                0};
 
     GridLayout1D layout{{dx}, {nCells}, {0.0}};
@@ -896,9 +732,9 @@ TEST(OpenFace1D, withTheFluxCounterTheEntrantsCarryTheInwardFluxToTheRemainder)
     EXPECT_NEAR(expected, static_cast<double>(total.count), 1.);
 }
 
-// 2026-12-20 (Bataille), flux_counter in 3D: every entrant lands in the own cells or is a stray
+// 3D: every entrant lands in the own cells or is a stray
 // outside them, and the count is the flux of the nY nZ face cells to their remainders
-TEST(OpenFace3D, withTheFluxCounterTheEntrantsCarryTheInwardFluxToTheRemainder)
+TEST(OpenFace3D, theEntrantsCarryTheInwardFluxToTheRemainder)
 {
     using OpenT    = ParticleBoundaryConditionOpen<ParticleArray<3>, Field3D, GridLayout3D>;
     double const n = 1.5, dx = 0.1, dt = 0.01, uIn = 0.5;
@@ -906,8 +742,7 @@ TEST(OpenFace3D, withTheFluxCounterTheEntrantsCarryTheInwardFluxToTheRemainder)
     std::uint32_t const ppc = 20;
     OpenT open{ParticleBoundaryInfo{"protons", ppc, 5},
                uniformState<3>(maxwellianGhost(n, {uIn, 0.2, -0.1}, {1., 1., 1.}),
-                               Box<int, 3>{{0, -2, -2}, {0, nY + 2, nZ + 2}},
-                               OpenFaceOptions{.maxAmplitude = 0.2, .fluxCounter = true}),
+                               Box<int, 3>{{0, -2, -2}, {0, nY + 2, nZ + 2}}),
                0};
 
     GridLayout3D layout{{dx, dx, dx}, {nCellsX3D, nCellsY3D, nCellsZ3D}, {0.0, 0.0, 0.0}};
@@ -1116,11 +951,9 @@ double borderSummed(std::initializer_list<Patch*> const patches, auto&& fieldOf,
 }
 
 //! a uniform level-0 table along x-lower: level-1 lookups read the same state anywhere
-std::shared_ptr<OpenFaceState<2>> uniformLevel0State(daughton::Moments const& ghost,
-                                                     OpenFaceOptions const options
-                                                     = {.maxAmplitude = 0.2})
+std::shared_ptr<OpenFaceState<2>> uniformLevel0State(daughton::Moments const& ghost)
 {
-    return uniformState<2>(ghost, Box<int, 2>{{0, -4}, {0, 24}}, options);
+    return uniformState<2>(ghost, Box<int, 2>{{0, -4}, {0, 24}});
 }
 } // namespace
 
@@ -1142,8 +975,7 @@ TYPED_TEST(FineFaceOrder2D, everyFaceNodeIsCompleteAtACoarseFineEdgeAndAtANeighb
     // the level ghost particles of the coarse-fine cells beside it (split from level 0, which
     // stops at the face: SAMRAI fills nothing beyond it). At level creation (dt = 0) Moments
     // adds the ghost layer: the face node at y = 8 lacked its outer corner (a quarter) before
-    // the plasma leaves through the face (V_x < 0): its ghost is the fit, the no-stream rule has
-    // its own tests
+    // the plasma leaves through the face (V_x < 0)
     using Patch             = typename TestFixture::Patch;
     using Deposit           = Interpolator<2, TestFixture::order>;
     constexpr int w         = Patch::w;
@@ -1226,7 +1058,6 @@ TEST(FineFace2D, theEntrantsIntoThePatchCarryTheFluxOfItsOwnFaceCells)
         = faceCellsSteps * n * dt / Patch::dx * inwardMomentumFlux(uIn, vth[0]);
     EXPECT_NEAR(expectedCount, static_cast<double>(intoP.count), 3. * std::sqrt(expectedCount));
     EXPECT_NEAR(expectedMomentum, intoP.momentum, 3. * std::sqrt(intoP.momentumSquares));
-    EXPECT_GT(P.open.entrantLosses().intoCoarseFineCells, 0u); // some leave P's front downward
     EXPECT_EQ(0u, P.open.entrantLosses().pastThePatch);
 }
 
@@ -1312,6 +1143,10 @@ TEST(FineFace2D, entrantsFromAGapCellReachThePatchTheyLandIn)
         double const time = 0.5 + k * dt;
         P.step(time, dt);
         R.step(time, dt);
+        for (auto const& particle : R.domain)
+        {
+            EXPECT_TRUE(isIn(particle.iCell, cellsR));
+        }
         intoR.add(R.domain, 1.);
         EXPECT_EQ(0u, P.patchGhost.size()); // R's cells are beyond P's reach: no stray
     }
@@ -1322,52 +1157,16 @@ TEST(FineFace2D, entrantsFromAGapCellReachThePatchTheyLandIn)
 }
 
 
-// 2026-12-20 (Bataille), flux_counter on a refined level: the own front and the coarse-fine
-// overhang are counted (Eqs. 7-8); what lands in R's cells, its gap cell included, is its flux
-TEST(FineFace2D, withTheFluxCounterEntrantsFromAGapCellReachThePatchTheyLandIn)
-{
-    using Patch             = FinePatch2D<GridLayout2D>;
-    std::uint32_t const ppc = 100;
-    double const n = 2., dt = 0.005, uIn = 0.5;
-    std::array<double, 3> const vth{1., 0.8, 0.6};
-    auto const state
-        = uniformLevel0State(maxwellianGhost(n, {uIn, 1.5, 0.}, vth),
-                             OpenFaceOptions{.maxAmplitude = 0.2, .fluxCounter = true});
-    Box<int, 2> const cellsP{{0, 8}, {9, 15}}, cellsR{{0, 17}, {9, 24}};
-    Patch P{cellsP, state, ppc, {cellsR}};
-    Patch R{cellsR, state, ppc, {cellsP}};
-
-    int const steps = 400;
-    Entrants intoR;
-    for (int k = 0; k < steps; ++k)
-    {
-        double const time = 0.5 + k * dt;
-        P.step(time, dt);
-        R.step(time, dt);
-        for (auto const& particle : R.domain)
-        {
-            EXPECT_TRUE(isIn(particle.iCell, cellsR));
-        }
-        intoR.add(R.domain, 1.);
-    }
-    double const faceCellsSteps = static_cast<double>(cellsR.shape()[1] * steps);
-    double const expectedCount
-        = faceCellsSteps * ppc * dt / Patch::dx * inwardNumberFlux(uIn, vth[0]);
-    EXPECT_NEAR(expectedCount, static_cast<double>(intoR.count), 3. * std::sqrt(expectedCount));
-}
-
-// 2026-12-20 (Bataille), flux_counter: one condition serves every patch of a face on a rank. P
+// one condition serves every patch of a face on a rank. P
 // and R both draw the gap cell between them at the same time: its counter is taken once, so R
 // takes in exactly what it takes in with a condition of its own
-TEST(FineFace2D, withTheFluxCounterASharedOverhangCellIsCountedOncePerStep)
+TEST(FineFace2D, aSharedOverhangCellIsCountedOncePerStep)
 {
     using Patch             = FinePatch2D<GridLayout2D>;
     std::uint32_t const ppc = 100;
     double const n = 2., dt = 0.005;
     // a fast drift along +y (0.8 cell per step): most entrants of the gap cell land in R
-    auto const state
-        = uniformLevel0State(maxwellianGhost(n, {0.5, 8., 0.}, {1., 0.8, 0.6}),
-                             OpenFaceOptions{.maxAmplitude = 0.2, .fluxCounter = true});
+    auto const state = uniformLevel0State(maxwellianGhost(n, {0.5, 8., 0.}, {1., 0.8, 0.6}));
     Box<int, 2> const cellsP{{0, 8}, {9, 15}}, cellsR{{0, 17}, {9, 24}};
     Patch P{cellsP, state, ppc, {cellsR}}, R{cellsR, state, ppc, {cellsP}};
     Patch sharedP{cellsP, state, ppc, {cellsR}}, sharedR{cellsR, state, ppc, {cellsP}};
@@ -1600,8 +1399,7 @@ TEST_F(FineFaceState2D, theWaveIsTheOneOfTheLevel0CellThatContainsTheFineCell)
 {
     // a = 0.1 in the level-0 cells up to 5 (fine rows up to 11), 0.2 above; cf = 0.5. The ghost
     // of a fine cell: n_g = (1 + a) n of its own fit; its U_x (0.3, into the box through this
-    // lower face) is cut to t v_x = 0.2 * 0.1 before the wave (no stream in), then cf a toward
-    // the box
+    // lower face), then cf a toward the box
     double const cf = 0.5;
     auto const aOf  = [](int const fineRow) { return (fineRow >> 1) <= 5 ? 0.1 : 0.2; };
     auto state      = std::make_shared<OpenFaceState<2>>(OpenFaceOptions{}, xNormal);
@@ -1621,8 +1419,7 @@ TEST_F(FineFaceState2D, theWaveIsTheOneOfTheLevel0CellThatContainsTheFineCell)
         double const expected = FinePatch::w * (1. + a) * n;
         EXPECT_NEAR(expected, acrossTheFace(P, P.rho, y), relativeTolerance * expected)
             << "node " << y;
-        double const cutU = openFaceInwardStreamTolerance * vth[0];
-        EXPECT_NEAR(cutU + cf * a, acrossTheFace(P, P.F[0], y) / acrossTheFace(P, P.rho, y), 0.01)
+        EXPECT_NEAR(V[0] + cf * a, acrossTheFace(P, P.F[0], y) / acrossTheFace(P, P.rho, y), 0.01)
             << "node " << y;
     }
 }

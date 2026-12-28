@@ -195,19 +195,17 @@ OPEN_FACE_FIT_CELLS = 3
 class OpenBoundary(Boundary):
     """Open face. MHD: zero-gradient.
 
-    Hybrid: particles leave, and a reservoir drawn from ONE ghost state per face node comes in
-    (IMPL_SPEC_v1). The ghost state is the plasma fitted inside plus one incoming fast wave of
-    amplitude a. The outside is not known: the wave is what the plasma itself brings to the
-    face. It is measured against the plasma 'reference_inside' cells inside the box, as it was
+    Hybrid: particles leave, and others come in, counted from the inward flux of ONE ghost state
+    per face cell (Daughton's flux counter). The ghost state is the plasma fitted inside plus
+    one incoming fast wave of amplitude a. The outside is not known: the wave is what the plasma
+    itself brings to the face. It is measured against the plasma 'reference_inside' cells inside
+    the box, as it was
     when the plasma now at the face was there: a wave on its way out changes nothing there, and
     what the flow carries out (a shock, vortices, a compression) is in the reference before it
     is at the face. When B crosses the face, the incoming Alfvén wave is held at the velocity
     and the field of the same plasma. The particles alone carry the wave: the ghost B is a plain
     mirror (scaling it by 1 + a with B_n != 0 puts a current sheet on the face whose Hall field
-    rotates B_t, unstable); the wave's B forms inside, from E. The outside sends no stream in:
-    where the plasma just inside moves toward the box faster than a fifth of its thermal speed,
-    the entering particles are drawn at that speed, with the same temperature
-    (open_face_ghost_state.hpp, withoutStreamTowardsTheBox, says why).
+    rotates B_t, unstable); the wave's B forms inside, from E.
     Keys:
 
         reference_inside  whole number of level-0 cells >= OPEN_FACE_FIT_CELLS (3), default 8:
@@ -226,12 +224,6 @@ class OpenBoundary(Boundary):
     damping_layer: object = None
     max_amplitude: object = 0.2
     reference_inside: object = 8
-    ion_gamma: object = 3.0  # experiment: ion gamma of the rule's fast speed
-    fast_wave_rule: bool = True  # experiment: False = rule 3 off (no incoming fast wave)
-    alfven_rule: bool = True  # experiment: False = rule 4 off (face-node charge flux untouched)
-    zero_transverse_B: bool = False  # experiment: True = B_t = 0 on the face (ghost = -inside), not the mirror
-    inward_stream_limit: bool = True  # experiment: False = the ghost keeps any inward U_n (no 0.2 v_th cap)
-    flux_counter: bool = False  # experiment: True = Daughton's flux counter + flux-weighted velocities, not the reservoir
     location: InitVar[str] = None
     ndim: InitVar[int] = None
 
@@ -239,12 +231,6 @@ class OpenBoundary(Boundary):
         "damping_layer",
         "max_amplitude",
         "reference_inside",
-        "ion_gamma",
-        "fast_wave_rule",
-        "alfven_rule",
-        "zero_transverse_B",
-        "inward_stream_limit",
-        "flux_counter",
     )
 
     def __post_init__(self, location, ndim):
@@ -276,12 +262,6 @@ class OpenBoundary(Boundary):
         super().populate_dict(dp, bc_path, ndim)
         dp.add_double(f"{bc_path}/max_amplitude", self.max_amplitude)
         dp.add_int(f"{bc_path}/reference_inside", self.reference_inside)
-        dp.add_double(f"{bc_path}/ion_gamma", float(self.ion_gamma))
-        dp.add_bool(f"{bc_path}/fast_wave_rule", bool(self.fast_wave_rule))
-        dp.add_bool(f"{bc_path}/alfven_rule", bool(self.alfven_rule))
-        dp.add_bool(f"{bc_path}/zero_transverse_B", bool(self.zero_transverse_B))
-        dp.add_bool(f"{bc_path}/inward_stream_limit", bool(self.inward_stream_limit))
-        dp.add_bool(f"{bc_path}/flux_counter", bool(self.flux_counter))
 
 
 @dataclass

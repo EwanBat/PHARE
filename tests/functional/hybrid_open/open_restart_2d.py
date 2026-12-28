@@ -5,7 +5,7 @@ Hybrid open faces: a restart gives the same run. 2D, MPI.
     run 0:   t = 0 ──────────── T/2 ──────────── T        restart files written at T/2
     run 1:                      T/2 ──────────── T        started from them
 
-Both x faces are open with the flux counter. An open face keeps between steps the history of its
+Both x faces are open. An open face keeps between steps the history of its
 inside band and the remainders of its counters: without them the restarted run lets in other
 particles (differences of 1e-1 in the fields). A density bump that drifts to x-upper makes the
 history change with y and t.
@@ -43,7 +43,7 @@ PARTICLE_TOLERANCE = 1e-10
 
 def simulation(diag_dir, restart_options, refine):
     ph.global_vars.sim = None
-    face = {"type": "open", "flux_counter": True, "inward_stream_limit": False}
+    face = {"type": "open"}
     level1 = {"refinement_boxes": {"L0": {"B0": [(0, 10), (CELLS[0] - 1, 21)]}}}
     sim = ph.Simulation(
         smallest_patch_size=10,

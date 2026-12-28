@@ -480,7 +480,7 @@ namespace amr
 
         /**
          * @brief Fit the face table of every open face, for the coarse step of duration @p dt
-         * that starts at @p time (IMPL_SPEC_AMR_v1 1.2): once for the whole @p hierarchy, whose
+         * that starts at @p time: once for the whole @p hierarchy, whose
          * levels are all at @p time then, the same table on every rank; the finer levels read it
          * during their sub-steps.
          *

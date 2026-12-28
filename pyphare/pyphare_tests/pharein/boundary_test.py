@@ -1171,7 +1171,7 @@ class _Recorder:
 
 
 class TestOpenFaceGhostState(unittest.TestCase):
-    """The ghost state options of a hybrid open face (IMPL_SPEC_v1, task T9):
+    """The ghost state options of a hybrid open face:
 
     max_amplitude     0 < a_max < 1, default 0.2
     reference_inside  whole number of cells >= 3, default 8
@@ -1221,6 +1221,8 @@ class TestOpenFaceGhostState(unittest.TestCase):
 
     def test_the_keys_of_other_references_are_unknown(self):
         for key, val in (
+            ("flux_counter", True),
+            ("inward_stream_limit", False),
             ("stiffness", 0.5),
             ("total_pressure", 1.5),
             ("wave_memory", 4.0),
@@ -1235,14 +1237,13 @@ class TestOpenFaceGhostState(unittest.TestCase):
     def test_populate_dict_writes_what_cpp_reads(self):
         dp = _Recorder()
         self._resolve(max_amplitude=0.1, reference_inside=4).populate_dict(dp, "bc", 2)
-        # the experiment switches are written too, at their defaults
-        self.assertLessEqual(
+        self.assertEqual(
             {
                 "bc/type": "open",
                 "bc/max_amplitude": 0.1,
                 "bc/reference_inside": 4,
-            }.items(),
-            dp.values.items(),
+            },
+            dp.values,
         )
         self.assertIsInstance(dp.values["bc/reference_inside"], int)
 
@@ -1277,7 +1278,7 @@ class TestOpenFaceGhostState(unittest.TestCase):
 
 class TestPrescribedFaceIsTheBaseOfTheInflow(unittest.TestCase):
     """super-magnetofast-hybrid-inflow is a prescribed-hybrid-face with fixed_B = fixed_E = True
-    (not user keys) and a wind that does not leave the box (review finding 4)."""
+    (not user keys) and a wind that does not leave the box."""
 
     @property
     def wind(self):

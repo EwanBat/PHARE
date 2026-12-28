@@ -385,8 +385,8 @@ private:
 
 /**
  * @brief The face table of one open face: the ghost state of every level-0 face cell, the same
- * on every rank, shared by the particle conditions of the face on every level (IMPL_SPEC_AMR_v1
- * sections 1 and 2; what is fitted, and why per cell: open_face_fit.hpp). The rule of the
+ * on every rank, shared by the particle conditions of the face on every level (what is
+ * fitted, and why per cell: open_face_fit.hpp). The rule of the
  * incoming Alfvén wave on the face nodes reads it too (holdIncomingAlfvenWaveOnFaceNodes,
  * open_face_alfven_on_patch.hpp): the references of the face cells (alfvenReferenceOfCell) and
  * the ends of the face (liesOnAnotherPhysicalFace). The B and E conditions do not read it: the
@@ -567,15 +567,6 @@ public:
     //! all that lasts from a step to the next, for the restarts (flat_memory.hpp): not the table,
     //! rebuilt before anything reads it. Empty on the ranks that do not rebuild it
     void values(auto& archive) { archive(time_, insideHistories_); }
-
-
-    //! empties the table and the inside histories: tests, and whatever must start them afresh
-    void forget()
-    {
-        insideHistories_.clear();
-        table_.clear();
-        extent_ = FaceExtent<dim>{};
-    }
 
 
     /**
@@ -987,8 +978,7 @@ private:
                 .Bt2         = tangentialMagneticSquareOf(band.B, normal_),
                 .Pe          = electronPressureKnown_(band) ? band.Pe : 0.,
                 .side        = *side_,
-                .normal      = normal_,
-                .ionGamma    = options_.ionGamma};
+                .normal      = normal_};
     }
 
     //! dt <= 0 is the first fit: the clock does not move
@@ -1096,10 +1086,8 @@ private:
         {
             auto const input = inputOf_(fit.fits, measured.at(faceCell));
             FaceCellWave const wave{.a = smoothed.at(faceCell).value_or(0.), .cf = fit.wave.cf};
-            table.emplace(
-                faceCell,
-                FaceCellState{fit.alfvenReference,
-                              ghostStateWith(input, wave, options_.inwardStreamTolerance())});
+            table.emplace(faceCell,
+                          FaceCellState{fit.alfvenReference, ghostStateWith(input, wave)});
         }
         return table;
     }

@@ -342,26 +342,22 @@ TEST_F(OpenFaceFit2D, aUniformDriftingPlasmaGivesItsMomentsAtEveryFaceCell)
     // the inside band holds the same plasma: the ghost state is the fit, with the small wave of
     // the noise between the two bands. Every cell holds ppc particles of weight n / ppc: the
     // density is exact; U and P are statistical (3 ppc particles per face cell). The drift along
-    // x (0.3) leaves through the upper face and enters through the lower one, faster than the
-    // tolerance t v_x = 0.2 there: the ghost's U_x is cut to it
+    // x (0.3) leaves through the upper face and enters through the lower one
     for (auto const location : {BoundaryLocation::XLower, BoundaryLocation::XUpper})
     {
         SCOPED_TRACE(location == BoundaryLocation::XLower ? "lower face" : "upper face");
         OpenFaceState<2> state{faceOptions, location};
         fit(state, location);
 
-        int const faceCell      = faceCellOf(location);
-        bool const driftsInward = location == BoundaryLocation::XLower;
-        double const outward    = driftsInward ? -1. : 1.;
-        double const ghostNormalU
-            = driftsInward ? openFaceInwardStreamTolerance * vth[0] : velocity[0];
+        int const faceCell   = faceCellOf(location);
+        double const outward = location == BoundaryLocation::XLower ? -1. : 1.;
         for (int j = 0; j < nY; ++j)
         {
             auto const ghost = state.cellGhost(0, {faceCell, j}, 0);
             auto const wave  = state.waveOfCell(0, {faceCell, j});
             EXPECT_NEAR(0., wave.a, 0.05) << "row " << j;
             EXPECT_NEAR((1. + wave.a) * density, ghost.n, 1e-12 * density) << "row " << j;
-            EXPECT_NEAR(ghostNormalU - outward * wave.cf * wave.a, ghost.U[0], 0.05) << "row " << j;
+            EXPECT_NEAR(velocity[0] - outward * wave.cf * wave.a, ghost.U[0], 0.05) << "row " << j;
             EXPECT_NEAR(velocity[1], ghost.U[1], 0.05) << "row " << j;
             EXPECT_NEAR(vth[0] * vth[0], ghost.P[daughton::pairIndex(0, 0)] / ghost.n,
                         0.08 * vth[0] * vth[0])

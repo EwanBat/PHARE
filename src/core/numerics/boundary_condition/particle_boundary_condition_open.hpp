@@ -36,19 +36,18 @@
 namespace PHARE::core
 {
 /**
- * @brief Particle boundary condition of an open face, for one population (IMPL_SPEC_v1 section
- * 1.5, PLAN_v4 section 3, piece B1).
+ * @brief Particle boundary condition of an open face, for one population.
  *
  * With a ghost state (an OpenFaceState shared with the other populations of the face), particles
  * leave freely through the face (the updater drops them) and come in from a reservoir PRIVATE to
- * this condition: it is drawn at each step in the particle ghost cells in front of the patch's own
- * cells, from the full-covariance Gaussian of the ghost state, and pushed in a straight line (no
- * E, no B) by the condition itself. levelGhostParticles is never used, and the updater never sees
- * the reservoir.
+ * this condition: at each step, the particles that cross the face in front of the patch's own cells
+ * during the step, counted from the inward flux of the ghost state (Daughton Eqs. 7-13). They are
+ * pushed in a straight line (no E, no B) by the condition itself. levelGhostParticles is never
+ * used, and the updater never sees the reservoir.
  *
- *     StepStart         refined level: fit the own band. Draw the reservoir: ppc particles per
- *                       ghost cell, uniform in the cell, weight n_g / ppc, velocity from the
- *                       cell's ghost state
+ *     StepStart         refined level: fit the own band. Draw the reservoir: whole particles of
+ *                       weight n_g / ppc, the remainder kept for the next step, placed outside the
+ *                       face where they are at the start of the step (drawCountedEntrants_)
  *     PredictedMoments  deposit a copy of the reservoir advanced by dt, the part of it now inside
  *                       the domain (own cells or a neighbour's), then the ghost layer. The
  *                       particle arrays are not changed
@@ -70,17 +69,15 @@ namespace PHARE::core
  * overhang (the coarser level's plasma: no own particle there), and a face cell whose own band has
  * too few particles, take the table's level-0 state.
  *
- * The ghost layer is a fresh draw of the same recipe (another key), never pushed and never kept:
- * it fills the ghost cells so that the face nodes of rho and F are complete. Both deposits of a
- * step are at the same time: the first draws it, the second uses the same particles again.
+ * The ghost layer is drawn in the particle ghost cells: ppc particles per cell, uniform in the
+ * cell, weight n_g / ppc, from the full-covariance Gaussian of the ghost state. It is never pushed
+ * and never kept: it fills the ghost cells so that the face nodes of rho and F are complete. Both
+ * deposits of a step are at the same time: the first draws it, the second uses the same particles
+ * again.
  *
  * Draws are keyed by (seed, time, tag, population, level, ghost cell), as the Daughton condition's,
  * so they do not depend on the patch layout: one patch along a face gives the same particles as
  * two. Each patch draws only in front of its own cells, so no particle has a twin.
- *
- * A particle of the reservoir moves at most its speed times dt: one that starts beyond the
- * reservoir (deeper than the particle ghost width) is never drawn. A warning is given once when a
- * ghost state makes (|u_n| + 3 v_th,n) dt / dx exceed that width.
  *
  * On a refined level (the patch strategy gives the same-level neighbours,
  * ParticleBoundaryData::sameLevelNeighbours) the ghost box can also overhang a coarse-fine edge
@@ -165,9 +162,6 @@ public:
     //! the reservoir is private (not in levelGhostParticles): the condition acts on every level
     bool actsOnRefinedLevels() const override { return true; }
 
-    //! true once the depth warning was given (see the class documentation)
-    NO_DISCARD bool depthWarningIssued() const { return depthWarningIssued_; }
-
     /** @brief The entrants dropped inside the domain on a refined level (never on the root). */
     struct EntrantLosses
     {
@@ -234,21 +228,20 @@ private:
     using Particles         = std::vector<particle_type>;
     using interpolator_type = Interpolator<dimension, GridLayoutT::options.interp_order>;
 
-    //! depth of the reservoir, in cells: the particle ghost layer
-    static constexpr int reservoirDepth = GridLayoutT::options.particle_ghost_width;
+    //! depth of the ghost layer, in cells, and the farthest a stray can be handed over
+    static constexpr int ghostLayerDepth = GridLayoutT::options.particle_ghost_width;
 
     // everything deposited is within the particle ghost width of the patch, and the primal
     // stencil of a particle in cell c ends at node c + 1 at order 1, c + 2 at orders 2 and 3
     // (Interpolator::computeStartLeftShift): it must end within the field ghost nodes, the last
     // of which is the last domain node (upper cell + 1) + field_ghost_width
     static constexpr int stencilReachAbove = GridLayoutT::options.interp_order == 1 ? 1 : 2;
-    static_assert(reservoirDepth + stencilReachAbove <= GridLayoutT::options.field_ghost_width + 1,
+    static_assert(ghostLayerDepth + stencilReachAbove <= GridLayoutT::options.field_ghost_width + 1,
                   "a deposit near the face would write beyond the field ghost nodes");
 
-    static constexpr std::uint64_t reservoirTag_  = 0x11;
     static constexpr std::uint64_t ghostLayerTag_ = 0x12;
-    static constexpr std::uint64_t countedTag_    = 0x13; //!< flux_counter: the counted entrants
-    static constexpr std::uint64_t remainderTag_  = 0x14; //!< flux_counter: a new counter's start
+    static constexpr std::uint64_t countedTag_    = 0x13; //!< the entrants
+    static constexpr std::uint64_t remainderTag_  = 0x14; //!< a new counter's start
 
 
     using Box_t = Box<int, dimension>;
@@ -364,7 +357,7 @@ private:
 
     static Box_t reachInside_(Box_t const& own, std::size_t const normal, Side const side)
     {
-        auto reach = grow(own, reservoirDepth);
+        auto reach = grow(own, ghostLayerDepth);
         if (side == Side::Lower)
             reach.lower[normal] = own.lower[normal];
         else
@@ -430,7 +423,7 @@ private:
     {
         for (auto const& patch : patchesAtTheFace)
             if (lexicographicLess(patch, face.ownCells))
-                overhang = withoutCellsOf_(overhang, grow(patch, reservoirDepth));
+                overhang = withoutCellsOf_(overhang, grow(patch, ghostLayerDepth));
         return overhang;
     }
 
@@ -508,39 +501,16 @@ private:
         reservoir.entrants.clear();
         reservoir.strays.clear();
         reservoir.ghostLayer.reset();
-        bool const counted = state_->options().fluxCounter;
-        if (counted)
-            drawCountedEntrants_(reservoir.particles, face.frontCells, face,
-                                 frontGhostsOf_(face, reservoir.ownBandFit), time, dt);
-        else
-            drawReservoirIn_(reservoir.particles, face.frontCells,
-                             frontGhostsOf_(face, reservoir.ownBandFit), face, time, dt);
+        drawCountedEntrants_(reservoir.particles, face.frontCells, face,
+                             frontGhostsOf_(face, reservoir.ownBandFit), time, dt);
         for (auto const& cells : face.overhangCells)
-        {
-            if (counted)
-                drawCountedEntrants_(reservoir.overhangParticles, cells, face, tableGhostsOf_(face),
-                                     time, dt);
-            else
-                drawReservoirIn_(reservoir.overhangParticles, cells, tableGhostsOf_(face), face,
+            drawCountedEntrants_(reservoir.overhangParticles, cells, face, tableGhostsOf_(face),
                                  time, dt);
-        }
-    }
-
-    template<typename GhostOf>
-    void drawReservoirIn_(Particles& into, Box_t const& cells, GhostOf const& ghostOf,
-                          Face const& face, double const time, double const dt)
-    {
-        auto const drawOne = [&](Point const& ghostCell, daughton::Moments const& ghost) {
-            drawCell_(into, ghostCell, ghost, face,
-                      generator_(ghostCell, time, reservoirTag_, face.level));
-            warnOnceIfEntrantsAreMissed_(ghost, face, dt);
-        };
-        forEachDrawableCell_(cells, ghostOf, drawOne);
     }
 
 
     /**
-     * @brief flux_counter: in front of each face cell of @p cells (first ghost layer only), the
+     * @brief In front of each face cell of @p cells (first ghost layer only), the
      * particles that cross the face during the step, counted from the inward flux of the ghost
      * state (Daughton Eqs. 7, 8: whole particles, the remainder kept for the next step), with a
      * flux-weighted normal velocity and the tangents conditioned on it (Eqs. 9, 11, 13). Each one
@@ -571,14 +541,14 @@ private:
             double const weight = ghost.n / nbrParticlesPerCell_;
             double const Vt     = std::sqrt(2. * ghost.P[daughton::pairIndex(n, n)] / ghost.n);
             double const Uin    = inward * ghost.U[n];
-            // a cold population (Vt = 0, as the reservoir allows) is a beam: its flux is n Uin
+            // a cold population (Vt = 0) is a beam: its flux is n Uin
             // and every entrant has the bulk velocity; Daughton's formulas would give 0 / 0
             bool const isBeam = !(Vt > 0.);
             double const flux
                 = isBeam ? ghost.n * std::max(Uin, 0.) : daughton::inwardFlux(ghost.n, Uin, Vt);
             double const expected = daughton::expectedCount(flux, dt, face.meshSize[n], weight);
             if (!std::isfinite(expected))
-                throw std::runtime_error("open face, flux_counter: the inward flux of a ghost "
+                throw std::runtime_error("open face: the inward flux of a ghost "
                                          "state is not finite");
             auto const count = countAt_(face.level, ghostCell, time, expected);
             auto generator   = generator_(ghostCell, time, countedTag_, face.level);
@@ -611,7 +581,7 @@ private:
         forEachDrawableCell_(front, ghostOf, drawOne);
     }
 
-    /** @brief flux_counter: the whole particles of a front cell at @p time. Its counter is kept
+    /** @brief The whole particles of a front cell at @p time. Its counter is kept
      *  across steps and starts at a remainder drawn from its key (no bias on the mean). Taken once
      *  per time: two patches of this rank drawing the same overhang cell get the same count. */
     std::uint64_t countAt_(int const level, Point const& ghostCell, double const time,
@@ -764,8 +734,7 @@ private:
         if (ownFit == nullptr)
             return tableGhost_(face, ghostCell);
         auto const wave  = state_->waveOfCell(face.level, ghostCell);
-        auto const ghost = populationGhostWith(*ownFit, wave, face.side, face.normal,
-                                               state_->options().inwardStreamTolerance());
+        auto const ghost = populationGhostWith(*ownFit, wave, face.side, face.normal);
         return ghost ? *ghost : tableGhost_(face, ghostCell);
     }
 
@@ -850,28 +819,6 @@ private:
     }
 
 
-    /** @brief T12: entrants that start deeper than the reservoir are never drawn. Almost every
-     * particle moves less than (|u_n| + 3 v_th,n) dt along the normal. */
-    void warnOnceIfEntrantsAreMissed_(daughton::Moments const& ghost, Face const& face,
-                                      double const dt)
-    {
-        if (depthWarningIssued_)
-            return;
-        auto const normalPressure       = ghost.P[daughton::pairIndex(face.normal, face.normal)];
-        double const normalThermalSpeed = std::sqrt(normalPressure / ghost.n);
-        double const fastNormalSpeed    = std::abs(ghost.U[face.normal]) + 3. * normalThermalSpeed;
-        double const cellsPerStep       = fastNormalSpeed * dt / face.meshSize[face.normal];
-        if (!(cellsPerStep > static_cast<double>(reservoirDepth)))
-            return;
-
-        depthWarningIssued_ = true;
-        std::cerr << "WARNING open boundary, population '" << populationName_
-                  << "': (|u_n| + 3 v_th,n) dt / dx = " << cellsPerStep
-                  << " cells, beyond the particle ghost width (" << reservoirDepth
-                  << "): entrants from beyond the reservoir are missed. Reduce dt.\n";
-    }
-
-
     //! unexpected: a thin patch, or a dt too long for the particle ghost width
     void countParticlePastThePatch_()
     {
@@ -916,12 +863,11 @@ private:
     std::uint32_t nbrParticlesPerCell_ = 0;
     std::uint64_t seed_                = 0; //!< key base, drawn once if the population has no seed
     std::uint64_t populationKey_       = 0; //!< two populations must not get the same particles
-    bool depthWarningIssued_           = false;
     bool pastThePatchWarningIssued_    = false;
     EntrantLosses losses_{};
 
     std::vector<Reservoir> reservoirs_{}; //!< a few: one per ghost box of this face on this rank
-    //! flux_counter: a front cell's counter, and its last count with the time it was taken for
+    //! a front cell's counter, and its last count with the time it was taken for
     struct FrontCounter
     {
         daughton::InjectionCounter counter{};

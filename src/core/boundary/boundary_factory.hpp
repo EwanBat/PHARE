@@ -269,16 +269,16 @@ private:
         }
     }
 
-    /** @brief Register boundary conditions to make a hybrid open face (IMPL_SPEC_v1 section
-     *  2.4): ONE ghost state, fitted by the messenger at each step, shared by the particle
-     *  conditions of all the populations of the face.
+    /** @brief Register boundary conditions to make a hybrid open face: ONE ghost state, fitted by
+     * the messenger at each step, shared by the particle conditions of all the populations of the
+     * face.
      *
      *      B            ->  DivergenceFreeTransverseNeumann: plain mirror, no state (see
      *                       FieldBoundaryConditionDivergenceFreeTransverseNeumann): the wave
      *                       comes in with the particles, its B forms inside from E_t
      *      E            ->  OpenFaceE: ghosts take the face value of E_t, E_n is mirrored
-     *      each pop     ->  Open with the state: particles leave, a reservoir drawn from the
-     *                       ghost state comes in
+     *      each pop     ->  Open with the state: particles leave, those the inward flux of
+     *                       the ghost state counts come in
      *      scalars      ->  None (the particles give the moments)
      *
      *  Options, from the dict (defaults in brackets): "max_amplitude" [0.2],
@@ -298,13 +298,7 @@ private:
         register_scalars_none_(boundary, quantities);
         for (auto const quantity : quantities.vectors)
         {
-            // experiment "zero_transverse_B": B_t = 0 on the face (ghost = -inside), not the mirror
-            if (quantity == physical_quantity_type::Vector::B
-                and cppdict::get_value(data, "zero_transverse_B", false))
-                boundary->template registerFieldCondition<
-                    FieldBoundaryConditionType::DivergenceFreeTransverseDirichlet>(
-                    quantity, 0., DirichletExtrapolation::Linear);
-            else if (quantity == physical_quantity_type::Vector::B)
+            if (quantity == physical_quantity_type::Vector::B)
                 boundary->template registerFieldCondition<
                     FieldBoundaryConditionType::DivergenceFreeTransverseNeumann>(quantity);
             else if (quantity == physical_quantity_type::Vector::E)
@@ -342,13 +336,7 @@ private:
         OpenFaceOptions const options{
             .maxAmplitude = cppdict::get_value(data, "max_amplitude", defaults.maxAmplitude),
             .insideBandOffset
-            = cppdict::get_value(data, "reference_inside", defaults.insideBandOffset),
-            .ionGamma     = cppdict::get_value(data, "ion_gamma", defaults.ionGamma),
-            .fastWaveRule = cppdict::get_value(data, "fast_wave_rule", defaults.fastWaveRule),
-            .alfvenRule   = cppdict::get_value(data, "alfven_rule", defaults.alfvenRule),
-            .inwardStreamLimit
-            = cppdict::get_value(data, "inward_stream_limit", defaults.inwardStreamLimit),
-            .fluxCounter = cppdict::get_value(data, "flux_counter", defaults.fluxCounter)};
+            = cppdict::get_value(data, "reference_inside", defaults.insideBandOffset)};
         refuse_meaningless_open_face_options_(options);
         return options;
     }

@@ -20,7 +20,7 @@ THE DEMO (defaults), and why
             PHARE's harris_2d (dB 0.1, sigma 1 on L = 0.5: 0.2 B0 L). The centre X point wins before the drive piles
             flux up: run demoB_vin02_nu reconnects at the centre from t ~ 30.
     Drive   V_in = 0.2 = 0.1 V_A,b: E_drive = -V_in B0 = -0.2 on both y faces (sign: E_z = V_y B_x),
-            i.e. 0.1 B0 V_A,b, the usual fast-reconnection rate in lobe units. Ramp 20, sin^2 (T13, ramp.hpp).
+            i.e. 0.1 B0 V_A,b, the usual fast-reconnection rate in lobe units. Ramp 20, sin^2 (ramp.hpp).
     Box     96 x 64 cells, dx 0.5: L_x = 48 = 24 lobe d_i, L_y = 32: the exhaust travels 24 to each open face.
             dt 0.0025 (dump times must be multiples of it); ppc 100 as harris_2d (lobe cells hold 100 particles of
             weight n_b / 100); resistivity 0.001; hyper-resistivity 0.01 in PHARE's spatial mode (harris_3d: ~4 nu in
@@ -69,7 +69,7 @@ DIAGNOSTICS (report.txt and timeseries.npz)
     inward flux    at the x-upper face, along y: the Maxwellian estimate of the inward particle flux from n, u_x and P_xx,
                    over the outward flux n u_x (large in the lobes, ~0 in the exhaust core)
 
-Needs T13 (ramp_time on the prescribed face) for --ramp > 0; --ramp 0 runs without it (E_z steps at t = 0).
+--ramp 0: no ramp, E_z steps at t = 0.
 
 OUTPUT (in the run directory)
     report.txt        the tables below
@@ -120,7 +120,7 @@ PEAK_DENSITY = 1.0  # sheet density above the lobes
 def parse():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--vin", type=float, default=0.2, help="driven inflow speed (code units)")
-    parser.add_argument("--ramp", type=float, default=20.0, help="ramp time of the drive (T13); 0 = a step")
+    parser.add_argument("--ramp", type=float, default=20.0, help="ramp time of the drive; 0 = a step")
     add_reference_inside_argument(parser)
     parser.add_argument("--layer-nu", type=float, default=0.0,
                         help="nu_max of 10-cell damping layers at the x faces (default none: see layer_line)")
@@ -157,7 +157,7 @@ def parse():
                         help="run directory of the same case without refinement: the report compares the rate history "
                              "and the face table with it")
     parser.add_argument("--dx", type=float, default=0.5)
-    parser.add_argument("--interp", type=int, default=1, choices=(1, 2, 3), help="(2026-12-20, Bataille) interp order")
+    parser.add_argument("--interp", type=int, default=1, choices=(1, 2, 3), help="interp order")
     parser.add_argument("--dt", type=float, default=0.0025, help="dump times must be multiples of it")
     parser.add_argument("--nu", type=float, default=0.01,
                         help="hyper-resistivity: PHARE's harris_2d takes 0.002 at dx 0.4 (tests/functional/harris/"
@@ -171,7 +171,7 @@ def parse():
     parser.add_argument("--ppc", type=int, default=100)
     parser.add_argument("--seed", type=int, default=12334)
     parser.add_argument("--fixed-B", action="store_true",
-                        help="(2026-12-17, Bataille) the y faces also fix B (ghost B = the face B, super-magnetofast "
+                        help="the y faces also fix B (ghost B = the face B, super-magnetofast "
                              "inflow); default: B zero gradient, only E fixed")
     parser.add_argument("--final-time", type=float, default=120.0)
     parser.add_argument("--dump-dt", type=float, default=1.0)
@@ -183,7 +183,7 @@ def parse():
     parser.add_argument("--out", default=None)
     parser.add_argument("--tag", default="")
     parser.add_argument("--flowing-lobe", type=float, default=0.0, metavar="W",
-                        help="(2026-12-16, Bataille) > 0: the plasma starts at V_y = -vin tanh(y0 / W), the lobes already flow "
+                        help="> 0: the plasma starts at V_y = -vin tanh(y0 / W), the lobes already flow "
                              "into the sheet at t = 0 as in R25 (recon_inout_2d.py, W = 2); 0 = at rest (default)")
     return parser.parse_args()
 
@@ -255,11 +255,11 @@ def boundaries(args, sheet):
             "velocity": [0.0, -side * args.vin, 0.0],
             "B": [side * B0, 0.0, 0.0],
             "populations": {"protons": {"density": args.background, "vth": [lobe_vth] * 3}},
-            "fixed_B": args.fixed_B,  # 2026-12-17 (Bataille): --fixed-B
+            "fixed_B": args.fixed_B,
             "fixed_E": True,
         }
         if args.ramp > 0:
-            entry["ramp_time"] = args.ramp  # T13
+            entry["ramp_time"] = args.ramp
         return entry
 
     def open_face():
