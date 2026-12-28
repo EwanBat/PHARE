@@ -294,10 +294,11 @@ class DipoleTest(HybridExternalFieldTest):
             **self.cold_deck(resistivity=0.02, hyper_resistivity=1e-3),
         )
         for time in times:
+            velocity = run._master().GetVi(time)
             for hierarchy in (
                 run.GetB1(time, all_primal=False),
                 run.GetE(time, all_primal=False),
-                run._master().GetVi(time),
+                velocity,
                 run._master().GetJ(time, all_primal=False),
             ):
                 levels = hierarchy.levels(time)
@@ -305,9 +306,14 @@ class DipoleTest(HybridExternalFieldTest):
                 for level in levels.values():
                     for patch in level.patches:
                         for name, pd in patch.patch_datas.items():
-                            np.testing.assert_array_equal(
-                                pd.dataset[:], 0.0, err_msg=name
-                            )
+                            values = pd.dataset[:]
+                            if hierarchy is velocity:
+                                # flux / density is 0 / 0 in the empty ghosts of outflow faces
+                                values = values[
+                                    tuple(slice(g, -g) for g in pd.ghosts_nbr)
+                                ]
+                            self.assertGreater(values.size, 0)
+                            np.testing.assert_array_equal(values, 0.0, err_msg=name)
             J = run.GetJ(time)  # the new reader takes the curl of B1 as well
             self.assertEqual(float(abs(J["z"]).max()), 0.0)
 

@@ -17,6 +17,12 @@ if(HighFive AND testMPI)
     phare_mpi_python3_exec(11 2 hybrid_external_field_wind_2d_${case} inflow_wind_2d.py ${dir} --case ${case})
   endforeach()
 
+  # a wind carries away the field of a dipole that stands out of the box
+  phare_mpi_python3_exec(11 4 hybrid_external_field_dipole_wind_2d dipole_wind_2d.py ${dir})
+  phare_mpi_python3_exec(11 4 hybrid_external_field_dipole_wind_2d_mask dipole_wind_2d.py ${dir} --mask)
+  phare_test_labels(hybrid_external_field_dipole_wind_2d nightly)
+  phare_test_labels(hybrid_external_field_dipole_wind_2d_mask nightly)
+
   # particle noise around a dipole: two seeds, two numbers of particles per cell
   phare_mpi_python3_exec(11 4 hybrid_external_field_dipole_noise_2d dipole_noise_2d.py ${dir})
   phare_test_labels(hybrid_external_field_dipole_noise_2d nightly)
