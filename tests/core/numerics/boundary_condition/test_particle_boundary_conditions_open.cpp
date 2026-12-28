@@ -265,13 +265,19 @@ TEST_F(OpenFace2D, theStockOfAnAdjacentInflowIsErasedInFrontOfTheFaceOnlyAtLeave
     Moments moments{layout};
     arrays.stock.push_back(Particle_t{0.3, {-1, 2}, {0.5, 0.5}, {1., 0., 0.}});  // in front
     arrays.stock.push_back(Particle_t{0.7, {-1, -1}, {0.5, 0.5}, {1., 0., 0.}}); // corner box
+    // as SAMRAI gives it: not beyond the physical face y = 0, the corner box is another one
+    Box<int, 2> const ghostBox{{-1, 0}, {-1, nY - 1}};
+    data_type data{arrays.domain, arrays.patchGhost, arrays.stock, *(&moments.rho), moments.F};
+    auto const applyAt = [&](Stage const stage) {
+        open.apply(stage, data, BoundaryLocation::XLower, ghostBox, layout, 0.5, dt);
+    };
     for (auto const stage :
          {Stage::StepStart, Stage::PredictedMoments, Stage::Refill, Stage::Moments})
     {
-        apply(open, stage, arrays, moments, 0.5);
+        applyAt(stage);
         EXPECT_EQ(2u, arrays.stock.size());
     }
-    apply(open, Stage::Leavers, arrays, moments, 0.5);
+    applyAt(Stage::Leavers);
     ASSERT_EQ(1u, arrays.stock.size());
     EXPECT_EQ(0.7, arrays.stock.begin()->weight);
 }
@@ -943,6 +949,42 @@ TEST(OpenFace3D, aStepBringsParticlesIntoTheOwnCellsAndTheGhostLayerFillsTheFace
     for (auto const& stray : patchGhost)
     {
         EXPECT_FALSE(isIn(stray.iCell, layout.AMRBox()));
+    }
+}
+
+
+// An inflow on y-lower owns the edge (x < 0, y < 0) and keeps its stock there, also in front of
+// the z neighbours. Pushed along y, it lands beyond this face, in front of the patch or of a z
+// neighbour: the neighbour holds the same particles, and here they would come in as extra ones.
+TEST(OpenFace3D, theStockOfAnAdjacentInflowIsErasedInFrontOfTheZNeighboursToo)
+{
+    using OpenT  = ParticleBoundaryConditionOpen<ParticleArray<3>, Field3D, GridLayout3D>;
+    int const nY = static_cast<int>(nCellsY3D), nZ = static_cast<int>(nCellsZ3D);
+    OpenT open{ParticleBoundaryInfo{"protons", 20, 5},
+               uniformState<3>(maxwellianGhost(1.5, {0.5, 2., 0.}, {1., 1., 1.}),
+                               Box<int, 3>{{0, -2, -2}, {0, nY + 2, nZ + 2}}),
+               0};
+
+    GridLayout3D layout{{0.1, 0.1, 0.1}, {nCellsX3D, nCellsY3D, nCellsZ3D}, {0.0, 0.0, 0.0}};
+    auto const particleBox = grow(layout.AMRBox(), 2);
+    ParticleArray<3> domain{particleBox}, patchGhost{particleBox}, stock{particleBox};
+    Grid3D rho{"rho", HybridQuantity::Scalar::rho, layout.allocSize(HybridQuantity::Scalar::rho)};
+    UsableTensorField<3, 1> F{"F", layout, HybridQuantity::Vector::V};
+    OpenT::data_type data{domain, patchGhost, stock, *(&rho), F};
+
+    for (int const z : {-1, 3, nZ}) // lower z neighbour, this patch, upper z neighbour
+    {
+        stock.push_back(Particle<3>{0.3, {-1, 2, z}, {0.5, 0.5, 0.5}, {1., 0., 0.}});  // beyond x
+        stock.push_back(Particle<3>{0.7, {-1, -1, z}, {0.5, 0.5, 0.5}, {1., 0., 0.}}); // the edge
+    }
+    // as SAMRAI gives it: over the z neighbours, not beyond the physical face y = 0
+    Box<int, 3> const ghostBox{{-1, 0, -1}, {-1, nY - 1, nZ}};
+    open.apply(ParticleBoundaryStage::Leavers, data, BoundaryLocation::XLower, ghostBox, layout,
+               0.5, 0.01);
+    EXPECT_EQ(3u, stock.size());
+    for (auto const& particle : stock)
+    {
+        EXPECT_EQ(0.7, particle.weight); // the inflow's own stock stays
     }
 }
 

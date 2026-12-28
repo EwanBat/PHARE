@@ -216,8 +216,9 @@ public:
                     handStraysOver_(*reservoir, data);
                 forget_(face);
                 // stock of another face (an inflow's corner box) pushed in front of this one: the
-                // ghost layer is already the plasma there, it would enter on top of it
-                data.levelGhostParticles.erase_in(face.frontCells);
+                // ghost layer is already the plasma there, it would enter on top of it. The whole
+                // box: in 3D that stock is in front of the neighbours along the edge too
+                data.levelGhostParticles.erase_in(ghostBox);
                 break;
             case ParticleBoundaryStage::Init:
             case ParticleBoundaryStage::PredictedRefill: break; // does not act then

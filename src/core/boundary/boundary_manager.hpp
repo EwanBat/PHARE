@@ -90,7 +90,7 @@ public:
     enum class PriorityPolicy : std::uint8_t {
         ByDirection,
         ByBoundaryType,
-        InflowThenDirection, //!< an inflow face owns the corner, else ByDirection
+        InflowThenDirection, //!< a face that draws an inflow owns the corner, else ByDirection
     };
 
     /**
@@ -239,6 +239,7 @@ private:
                         throw std::runtime_error("Pointer to boundary is null.");
                     auto const type = boundaryPtr->getType();
                     return type == BoundaryType::SuperMagnetofastHybridInflow
+                           or type == BoundaryType::PrescribedHybridFace
                            or type == BoundaryType::SuperMagnetofastInflow;
                 };
                 auto it = std::ranges::max_element(locations, {}, [&](auto location) {
