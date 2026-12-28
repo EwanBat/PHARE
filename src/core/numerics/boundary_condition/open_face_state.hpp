@@ -389,7 +389,7 @@ private:
  * fitted, and why per cell: open_face_fit.hpp). The rule of the
  * incoming Alfvén wave on the face nodes reads it too (holdIncomingAlfvenWaveOnFaceNodes,
  * open_face_alfven_on_patch.hpp): the references of the face cells (alfvenReferenceOfCell) and
- * the ends of the face (liesOnAnotherPhysicalFace). The B and E conditions do not read it: the
+ * the ends of the face (otherPhysicalFacesAt). The B and E conditions do not read it: the
  * ghost B is a plain mirror.
  *
  * Once per coarse step, the messenger gathers the records of every rank on one rank per face,
@@ -646,21 +646,21 @@ public:
 
 
     /**
-     * @brief Does the level-@p level face node @p faceNode also lie on another non-periodic face
-     * of the domain (an edge or a corner of the box)? From the extent of the table: along a
-     * non-periodic tangent, the nodes at both ends of the face (refinement ratio 2 per level). A
-     * table built by set() spans the cells set.
+     * @brief How many other non-periodic faces of the domain the level-@p level face node
+     * @p faceNode lies on (1 on an edge of the box, 2 at a 3D corner). From the extent of the
+     * table: along a non-periodic tangent, the nodes at both ends of the face (refinement ratio 2
+     * per level). A table built by set() spans the cells set.
      */
-    NO_DISCARD bool liesOnAnotherPhysicalFace(int const level, Point const& faceNode) const
+    NO_DISCARD int otherPhysicalFacesAt(int const level, Point const& faceNode) const
     {
         int const nodesPerLevel0Cell = 1 << level;
-        return std::ranges::any_of(tangents_(), [&](std::size_t const tangent) {
+        return static_cast<int>(std::ranges::count_if(tangents_(), [&](std::size_t const tangent) {
             if (extent_.periodic[tangent])
                 return false;
             int const firstNode = extent_.lowerCell[tangent] * nodesPerLevel0Cell;
             int const lastNode  = (extent_.upperCell[tangent] + 1) * nodesPerLevel0Cell;
             return faceNode[tangent] == firstNode or faceNode[tangent] == lastNode;
-        });
+        }));
     }
 
 

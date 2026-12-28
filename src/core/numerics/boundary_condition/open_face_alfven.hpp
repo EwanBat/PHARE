@@ -25,23 +25,27 @@
  *     s      = sign(Bref_n outwardSign)          outwardSign: +1 upper face, -1 lower face
  *     V*_t   = Uref_t - s (B_t - Bref_t) / sqrt(rho)    holds the incoming Alfvén invariant
  *                                                       u_t + s B_t / sqrt(rho) at its reference
- *     share  = max(0, 1 - M^2) Bref_n^2 / (Bref_n^2 + delta^2 |Bref_t|^2),
+ *     share  = max(0, 1 - M^2) Bref_n^2 / |Bref|^2,
  *              M = max(0, outwardSign u_n) / (|Bref_n| / sqrt(rho))
- *     P      = I_t - Bref_t Bref_t^T / (|Bref_t|^2 + delta^2 Bref_n^2)          delta = 0.1
- *     chargeFlux_t += Ne share P (V*_t - u_t)               chargeFlux_n untouched
+ *     chargeFlux_t += Ne share (V*_t - u_t)                 chargeFlux_n untouched
  *
  * rho is the ion mass density, Ne the ion charge density, u the ion bulk velocity (mass
  * weighted), B the field at the node. Uref and Bref are references of u and B (OpenFaceState):
  * the plasma of the inside band, as it was when the plasma now at the face was there, as for the
- * fast wave. The geometry of the field (s, P, the share) is the one of the reference, the
+ * fast wave. The geometry of the field (s, the share) is the one of the reference, the
  * instantaneous B enters only in B_t - Bref_t.
  *
  * Nothing comes in against a super-Alfvénic outflow, and the share fades where B barely crosses
  * the face: with B nearly along it and noisy, s would flip from node to node and an inflow would
- * get the full correction with a random sign. With an oblique field only the component along
- * n x Bref_t is an Alfvén wave; the in-plane one belongs to the fast/slow pair, and the rule
- * leaves it nearly alone: P keeps only delta^2 Bref_n^2 / (|Bref_t|^2 + delta^2 Bref_n^2) of
- * it. With Bref_t -> 0 both components are Alfvén waves and P -> I_t.
+ * get the full correction with a random sign.
+ *
+ * Both tangential components are held, with the same share. Only the one along n x Bref_t is an
+ * Alfvén wave for a wave going straight out, but holding that one alone (a projector, until
+ * 2026-12-28) makes the face unstable as soon as B is oblique: gyration and the Hall term turn
+ * the held component into the free one, and a wave running along the face grows, at rest, on one
+ * level, in 2D (B_n on the face from 1 to 60 % in 12 / Omega_ci). Holding both is stable up to
+ * Bref_t ~ Bref_n; the share does the rest: the corrected flux also enters E_n, by its part along
+ * n x Bref_t times |Bref_t|, which feeds the same wave when B is closer to the face.
  *
  * Why the centre of mass: the Alfvén relation holds for the mass-weighted bulk velocity u, and
  * moving every species by the same dV moves u by dV and the charge flux by Ne dV.
@@ -57,11 +61,6 @@
  */
 namespace PHARE::core
 {
-//! delta of the rule above: below Bref_t = delta Bref_n both tangential directions are Alfvén
-//! waves, and below Bref_n = delta Bref_t the field barely crosses the face
-inline constexpr double openFaceAlfvenObliquity = 0.1;
-
-
 //! the references of the incoming Alfvén wave of a face cell (OpenFaceState: read in its inside
 //! band): the bulk velocity U and B, all three components; the rule reads their tangential part
 struct AlfvenReference
@@ -113,13 +112,6 @@ namespace open_face_alfven_detail
     using Vector3 = std::array<double, 3>;
     using open_face_detail::allFinite;
 
-    //! the tangential part of @p vector
-    inline Vector3 tangentialPartOf(Vector3 vector, std::size_t const normal)
-    {
-        vector[normal] = 0.;
-        return vector;
-    }
-
     inline double squaredNorm(Vector3 const& vector)
     {
         return std::inner_product(vector.begin(), vector.end(), vector.begin(), 0.);
@@ -150,7 +142,7 @@ namespace open_face_alfven_detail
 
     /**
      * @brief The share of the incoming wave the face lets in: max(0, 1 - M^2), times
-     * Bref_n^2 / (Bref_n^2 + delta^2 |Bref_t|^2), the fade where the field barely crosses it.
+     * Bref_n^2 / |Bref|^2, the fade where the field barely crosses it.
      * A Bref_n^2 of 0 (also a tiny Bref_n whose square underflows) lets nothing in.
      */
     inline double inflowShareOf(FaceNodePlasma const& node, AlfvenReference const& reference,
@@ -163,9 +155,7 @@ namespace open_face_alfven_detail
             return 0.;
         double const alfvenSpeed = std::abs(Brefn) / std::sqrt(node.rho);
         double const M           = std::max(0., outwardSign * node.u[normal]) / alfvenSpeed;
-        double const delta       = openFaceAlfvenObliquity;
-        double const Breft2      = squaredNorm(tangentialPartOf(reference.B, normal));
-        double const crossing    = Brefn2 / (Brefn2 + delta * delta * Breft2);
+        double const crossing    = Brefn2 / squaredNorm(reference.B);
         return std::max(0., 1. - M * M) * crossing;
     }
 
@@ -183,28 +173,6 @@ namespace open_face_alfven_detail
                 velocityGap[component] = Vstar - node.u[component];
             }
         return velocityGap;
-    }
-
-    /**
-     * @brief P @p tangentialVelocity: its part that is an Alfvén wave, for the reference field
-     * @p Bref. A denominator of 0 (a field whose squares underflow) is no field: no correction.
-     */
-    inline Vector3 alfvenPartOf(Vector3 tangentialVelocity, Vector3 const& Bref,
-                                std::size_t const normal)
-    {
-        auto const Breft         = tangentialPartOf(Bref, normal);
-        double const Brefn       = Bref[normal];
-        double const delta       = openFaceAlfvenObliquity;
-        double const denominator = squaredNorm(Breft) + delta * delta * Brefn * Brefn;
-        bool const hasAField     = denominator > 0.;
-        if (!hasAField)
-            return Vector3{};
-        double const BreftDotVelocity
-            = std::inner_product(Breft.begin(), Breft.end(), tangentialVelocity.begin(), 0.);
-        double const alongBreft = BreftDotVelocity / denominator;
-        for (std::size_t component = 0; component < 3; ++component)
-            tangentialVelocity[component] -= alongBreft * Breft[component];
-        return tangentialVelocity;
     }
 } // namespace open_face_alfven_detail
 
@@ -225,9 +193,8 @@ inline std::array<double, 3> chargeFluxHoldingTheAlfvenReference(FaceNodePlasma 
 
     double const outwardSign = open_face_detail::outwardSign(side);
     double const s           = alfvenSignOf(reference, outwardSign, normal);
-    auto const correction
-        = alfvenPartOf(velocityGapOf(node, reference, s, normal), reference.B, normal);
-    double const share = inflowShareOf(node, reference, outwardSign, normal);
+    auto const correction    = velocityGapOf(node, reference, s, normal);
+    double const share       = inflowShareOf(node, reference, outwardSign, normal);
 
     auto heldChargeFlux = node.chargeFlux;
     for (std::size_t component = 0; component < 3; ++component)

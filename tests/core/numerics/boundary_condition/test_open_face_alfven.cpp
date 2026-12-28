@@ -28,7 +28,6 @@ using namespace PHARE::core;
 namespace
 {
 constexpr double tolerance = 1e-12;
-constexpr double delta     = openFaceAlfvenObliquity;
 using Vector3              = std::array<double, 3>;
 
 double outwardSignOf(Side const side)
@@ -94,7 +93,7 @@ TEST(OpenFaceAlfven, AnOutgoingWaveOfTheCentreOfMassIsLeftAsItIs)
 
 TEST(OpenFaceAlfven, AnIncomingWaveMovesTheChargeFluxByNeTimesTheVelocityGap)
 {
-    // Bref along the normal (P = I_t, no fade), B = Bref: V*_t = Uref_t. The centre of mass is
+    // Bref along the normal (no fade), B = Bref: V*_t = Uref_t. The centre of mass is
     // off by d along the face: every species moves by -d, the charge flux by -Ne d
     double const rho = 1.2, Ne = 0.9, d = 0.05;
     for (auto const side : {Side::Lower, Side::Upper})
@@ -127,7 +126,7 @@ TEST(OpenFaceAlfven, AnIncomingWaveMovesTheChargeFluxByNeTimesTheVelocityGap)
 
 TEST(OpenFaceAlfven, TheGeometryComesFromTheReferenceFieldWhileBtCarriesALargeWave)
 {
-    // Bref = x: P = I_t and s = sign(1 outwardSign), even with B_t = 5 y in the node and B_n
+    // Bref = x: s = sign(1 outwardSign), even with B_t = 5 y in the node and B_n
     // flipped there. u = Uref = 0, so the gap along y is -s 5 / sqrt(rho)
     double const rho = 4., Ne = 1.;
     AlfvenReference const reference{.U = {0., 0., 0.}, .B = {1., 0., 0.}};
@@ -144,7 +143,7 @@ TEST(OpenFaceAlfven, TheGeometryComesFromTheReferenceFieldWhileBtCarriesALargeWa
 
 TEST(OpenFaceAlfven, TheShareFadesWhereTheReferenceFieldBarelyCrossesTheFace)
 {
-    // x face; the centre of mass off by d along z = n x Bref_t (P keeps it whole)
+    // x face; the centre of mass off by d along z = n x Bref_t
     double const Ne = 1., d = 0.04;
     auto const heldAlongZ = [&](Vector3 const& Bref) {
         AlfvenReference const reference{.U = {0., 0., 0.}, .B = Bref};
@@ -152,14 +151,14 @@ TEST(OpenFaceAlfven, TheShareFadesWhereTheReferenceFieldBarelyCrossesTheFace)
         return chargeFluxHoldingTheAlfvenReference(node, reference, Side::Upper, 0)[2];
     };
     EXPECT_EQ(Ne * d, heldAlongZ({0., 1., 0.})); // along the face: untouched
-    // B_t = 10 B_n: Bn^2 / (Bn^2 + delta^2 100 Bn^2) = 1 / 2 of the correction
-    EXPECT_NEAR(Ne * d - 0.5 * Ne * d, heldAlongZ({1., 10., 0.}), tolerance);
+    // B_t = 3 B_n: Bn^2 / |B|^2 = 1 / 10 of the correction
+    EXPECT_NEAR(Ne * d - 0.1 * Ne * d, heldAlongZ({1., 3., 0.}), tolerance);
 }
 
 
 TEST(OpenFaceAlfven, TheOutflowLetsInMax0OneMinusMSquaredOfTheWave)
 {
-    // Bref = x (P = I_t, no fade), vA = |Bref_n| / sqrt(rho) = 1; V*_t = 0, u_t = (0.1, -0.1)
+    // Bref = x (no fade), vA = |Bref_n| / sqrt(rho) = 1; V*_t = 0, u_t = (0.1, -0.1)
     double const rho = 1., Ne = 1.;
     AlfvenReference const reference{.U = {0., 0., 0.}, .B = {1., 0., 0.}};
     for (auto const side : {Side::Lower, Side::Upper})
@@ -185,11 +184,10 @@ TEST(OpenFaceAlfven, TheOutflowLetsInMax0OneMinusMSquaredOfTheWave)
 }
 
 
-TEST(OpenFaceAlfven, WithAnObliqueFieldTheRuleLeavesTheInPlaneComponentNearlyAlone)
+TEST(OpenFaceAlfven, WithAnObliqueFieldBothTangentialComponentsAreHeldAlike)
 {
-    // x face, Bref = B = (1, 1, 0): Bref_t along y, n x Bref_t along z; V*_t = 0, u_y and u_z both
-    // off by d. The fade: Bn^2 / (Bn^2 + delta^2 Bt^2) = 1 / (1 + delta^2). Along z the whole
-    // gap times that; along y P keeps only delta^2 / (1 + delta^2) of it
+    // x face, Bref = B = (1, 1, 0): V*_t = 0, u_y (along Bref_t) and u_z both off by d, share 1/2.
+    // Holding one component alone makes a wave along the face grow (open_face_alfven.hpp)
     double const d = 0.04;
     Vector3 const B{1., 1., 0.};
     AlfvenReference const reference{.U = {0., 0., 0.}, .B = B};
@@ -198,10 +196,8 @@ TEST(OpenFaceAlfven, WithAnObliqueFieldTheRuleLeavesTheInPlaneComponentNearlyAlo
 
     auto const heldChargeFlux
         = chargeFluxHoldingTheAlfvenReference(node, reference, Side::Upper, 0);
-    double const share         = 1. / (1. + delta * delta);
-    double const inPlaneWeight = delta * delta / (1. + delta * delta);
-    EXPECT_NEAR(d - share * inPlaneWeight * d, heldChargeFlux[1], tolerance);
-    EXPECT_NEAR(d - share * d, heldChargeFlux[2], tolerance);
+    EXPECT_NEAR(0.5 * d, heldChargeFlux[1], tolerance);
+    EXPECT_NEAR(0.5 * d, heldChargeFlux[2], tolerance);
     EXPECT_EQ(node.chargeFlux[0], heldChargeFlux[0]);
 }
 
@@ -237,9 +233,8 @@ TEST(OpenFaceAlfven, ANodeWithoutPlasmaOrWithAValueNotFiniteIsUntouched)
 
 TEST(OpenFaceAlfven, AReferenceFieldWhoseSquaresUnderflowGivesNoCorrectionAndNoNaN)
 {
-    // Bref_n = 1e-161: Bref_n^2 ~ 1e-322 > 0, but delta^2 Bref_n^2 underflows to 0, the
-    // denominator of P with it. Bref_n = 1e-170: Bref_n^2 underflows, the field does not cross
-    for (Vector3 const& Bref : {Vector3{1e-161, 0., 0.}, Vector3{1e-170, 1e-155, 0.}})
+    // Bref_n^2 underflows to 0: no field at all, then a field that does not cross the face
+    for (Vector3 const& Bref : {Vector3{1e-170, 0., 0.}, Vector3{1e-170, 1e-155, 0.}})
     {
         AlfvenReference const reference{.U = {0., 0., 0.}, .B = Bref};
         Vector3 const u{0., 0.2, -0.3};
@@ -406,7 +401,7 @@ std::shared_ptr<OpenFaceState<2>> tableOf(int const firstRow, int const lastRow,
 TEST(OpenFaceAlfvenOnPatch, TheFaceNodesHoldTheWaveAndTheInsideNodesAreUntouched)
 {
     // rho = Ne = 1, u = 0, B = x + dBy y on the last cell; Bref = x: s = sign(1 * -1) = -1,
-    // P = I_t, no fade: V*_y = dBy, chargeFlux_y = Ne dBy
+    // no fade: V*_y = dBy, chargeFlux_y = Ne dBy
     double const dBy = 0.01;
     AlfvenPatch2D patch{1., dBy};
     patch.holdTheWaveOf(*tableOf(-2, 10, -2, 1.)); // the face goes on beyond the patch
@@ -433,15 +428,15 @@ TEST(OpenFaceAlfvenOnPatch, ANodeWithoutAReferenceIsUntouched)
 }
 
 
-TEST(OpenFaceAlfvenOnPatch, ANodeOnAnEdgeOfTheBoxIsUntouched)
+TEST(OpenFaceAlfvenOnPatch, ANodeOnAnEdgeOfTheBoxTakesHalfOfTheCorrection)
 {
     // the face ends with the patch (cells 0 to 7, not periodic): the nodes 0 and 8 also lie on
-    // the y faces, whose normal is this face's tangent
+    // the y faces, which give the other half when they are open
     double const dBy = 0.01;
     AlfvenPatch2D patch{1., dBy};
     patch.holdTheWaveOf(*tableOf(0, AlfvenPatch2D::nY - 1, 0, 1.));
-    EXPECT_EQ(0., patch.chargeFluxAt(1, {0, 0}));
-    EXPECT_EQ(0., patch.chargeFluxAt(1, {0, AlfvenPatch2D::nY}));
+    EXPECT_NEAR(dBy / 2, patch.chargeFluxAt(1, {0, 0}), tolerance);
+    EXPECT_NEAR(dBy / 2, patch.chargeFluxAt(1, {0, AlfvenPatch2D::nY}), tolerance);
     for (int y = 1; y < AlfvenPatch2D::nY; ++y)
         EXPECT_NEAR(dBy, patch.chargeFluxAt(1, {0, y}), tolerance) << "node " << y;
 }
