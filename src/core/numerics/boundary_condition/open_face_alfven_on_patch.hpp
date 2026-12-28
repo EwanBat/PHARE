@@ -152,8 +152,6 @@ void holdIncomingAlfvenWaveOnFaceNodes(OpenFaceState<GridLayoutT::dimension> con
                                        IonMomentsOnPatch<FieldT, VecFieldT> const& ionMoments)
 {
     using namespace open_face_alfven_detail;
-    if (!state.options().alfvenRule)
-        return;
     auto const side      = getSide(location);
     auto const normal    = state.normal();
     auto const level     = layout.levelNumber();

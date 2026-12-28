@@ -20,7 +20,7 @@
 
 /**
  * @file
- * What a level-0 patch measures at an open face (IMPL_SPEC_AMR_v1 section 1.4), with plain
+ * What a level-0 patch measures at an open face, with plain
  * particle arrays, fields and a GridLayout, no SAMRAI: the messenger calls bandCellRecords on
  * every level-0 patch that holds cells of the band of an open face, gathers the records of every
  * rank and builds the face table from them (OpenFaceState::rebuild: band sums per face cell, wave

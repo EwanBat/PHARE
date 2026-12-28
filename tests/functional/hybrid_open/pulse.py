@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Open boundary, pulses leaving a box with two open faces (PLAN_v4 "T-waves").
+Open boundary, pulses leaving a box with two open faces.
 
 A plasma at rest, a small pulse in the middle of a thin 2D box (10 periodic cells in y). The pulse
 splits in two halves that travel to the two x faces. What comes back is the reflection.
 
     --kind fast    B = B_z (along the faces). n and B_z raised together by eps: the two halves are
-                   fast waves, across B. Tests the datum of the open face (PLAN_v4 section 3).
+                   fast waves, across B. Tests the datum of the open face.
     --kind sound   B = B_x (normal to the faces). n raised by eps: two sound waves along B.
                    Tests the face where B is normal (lobe side of a Harris x face).
     --kind alfven  B = B_x. A transverse B_y = eps B0 G(x), V = 0: two Alfven waves along B, one to each
@@ -315,31 +315,44 @@ def image_centres(pulse, t):
     return {"x-upper": 1.5 * pulse.length - travelled, "x-lower": travelled - 0.5 * pulse.length}
 
 
-def signed_reflection(args, pulse, t, difference, after):
-    """R per face (density) and R_u per face (velocity), mean and sigma over the dumps `after`.
+def matched_filter(args, pulse, profiles, dumps, centres):
+    """The profiles at `dumps` over the outgoing half's density shape standing at `centres`: mean over the dumps."""
+    x_nodes = np.arange(profiles.shape[1]) * args.dx
+    ratios = []
+    for k, centre in zip(dumps, centres):
+        near = np.abs(x_nodes - centre) <= FILTER_HALF_WIDTH * pulse.width
+        g = 0.5 * args.eps * DENSITY * pulse.shape(x_nodes[near] - centre + pulse.centre)
+        g = g - g.mean()
+        ratios.append(float(profiles[k][near] @ g) / float(g @ g))
+    return np.mean(ratios)
+
+
+def signed_reflection(args, pulse, t, difference, before, after):
+    """R per face (density) and R_u per face (velocity), mean over the dumps `after`, each with its noise.
 
     The reflected wave of x-upper moves toward -x: its velocity is -c dn / n0; that of x-lower moves
-    toward +x: +c dn / n0. A clean reflection gives R_u = R."""
-    x_nodes = np.arange(difference["n"].shape[1]) * args.dx
-    half = 0.5 * args.eps * DENSITY  # density amplitude of each outgoing half
+    toward +x: +c dn / n0. A clean reflection gives R_u = R.
+
+    Noise: what the same filter reads in the dumps `before`, when no pulse has reached a face (rms over the paths of
+    the image moved in time, and in x by whole pulse widths). Not the scatter of the dumps over sqrt(their number): the
+    filter moves with the sound speed, and so does the sound noise, so the dumps of one path are not independent."""
     # the two images meet in the middle: stop while their windows are still apart
     apart = (2 * pulse.length - 2 * pulse.speed * t) > 2 * FILTER_HALF_WIDTH * pulse.width
-    after = after & apart
+    dumps = np.flatnonzero(after & apart)
+    earlier = np.arange(dumps[0] - np.flatnonzero(before)[-1] + dumps.size - 1, dumps[0], pulse.width / pulse.speed / args.dump_dt)
+    half_window = FILTER_HALF_WIDTH * pulse.width
     out = {}
-    for face, centre in image_centres(pulse, t[after]).items():
+    for face, path in image_centres(pulse, t[dumps]).items():
         moving = -1.0 if face == "x-upper" else 1.0
-        density_ratio, velocity_ratio = [], []
-        for k, x_image in zip(np.flatnonzero(after), centre):
-            near_image = np.abs(x_nodes - x_image) <= FILTER_HALF_WIDTH * pulse.width
-            g = half * pulse.shape(x_nodes[near_image] - x_image + pulse.centre)
-            g = g - g.mean()
-            norm = float(g @ g)
-            density_ratio.append(float(difference["n"][k][near_image] @ g) / norm)
-            # a wave of density dn moving toward `moving` has velocity moving c dn / n0
-            velocity_ratio.append(float(difference["Vx"][k][near_image] @ g) / norm
-                                  / (moving * pulse.speed / DENSITY))
-        out[face] = {name: (np.mean(values), np.std(values) / np.sqrt(len(values)))
-                     for name, values in (("R", density_ratio), ("R_u", velocity_ratio))}
+        # a wave of density dn moving toward `moving` has velocity moving c dn / n0
+        read = {"R": difference["n"], "R_u": difference["Vx"] / (moving * pulse.speed / DENSITY)}
+        moves = np.arange(-pulse.length, pulse.length, pulse.width)
+        moves = [m for m in moves if path.min() + m >= half_window and path.max() + m <= pulse.length - half_window]
+        out[face] = {}
+        for name, profiles in read.items():
+            noise = [matched_filter(args, pulse, profiles, dumps - int(shift), path + move)
+                     for shift in earlier for move in moves]
+            out[face][name] = (matched_filter(args, pulse, profiles, dumps, path), np.sqrt(np.mean(np.square(noise))))
     return out
 
 
@@ -525,8 +538,8 @@ def analyse(args, pulse, out):
             f"a Landau-damped sound pulse: use SIGNED REFLECTION): {100 * fraction:+.2f} % +- {100 * sigma:.2f} % of the "
             f"pulse, amplitude ~ {100 * amplitude:+.1f} %",
         ]
-        lines.append("SIGNED REFLECTION (reflected density / outgoing half; -1 free end, +1 wall; R_u from V_x):")
-        for face_name, values in signed_reflection(args, pulse, t, difference, after).items():
+        lines.append("SIGNED REFLECTION (reflected density / outgoing half; -1 free end, +1 wall; R_u from V_x; +- noise of ONE run):")
+        for face_name, values in signed_reflection(args, pulse, t, difference, before, after).items():
             (R, R_sigma), (R_u, R_u_sigma) = values["R"], values["R_u"]
             lines.append(f"    {face_name}: R = {R:+.3f} +- {R_sigma:.3f}   R_u = {R_u:+.3f} +- {R_u_sigma:.3f}")
         if pulse_energy < 5 * floor_sigma:

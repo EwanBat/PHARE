@@ -11,7 +11,7 @@
 
 /**
  * @file
- * The open faces seen from the level-0 domain, whatever the patches (IMPL_SPEC_AMR_v1 1.2): where
+ * The open faces seen from the level-0 domain, whatever the patches: where
  * each face's table runs. Every rank computes the same answer from the domain box, so the tables
  * of every rank agree.
  */

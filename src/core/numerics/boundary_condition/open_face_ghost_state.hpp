@@ -18,12 +18,9 @@
 /**
  * @file
  * The ghost state of an open face: the inside state (fitted from the particles near the face)
- * plus one incoming fast wave of amplitude a, the same for every population (PLAN_v4 section 3,
- * IMPL_SPEC_v1 section 1.3). The particles alone carry the wave. B: plain mirror (see
- * FieldBoundaryConditionDivergenceFreeTransverseNeumann); the wave's B forms inside, from
- * E_t = -(Ve x B)_t. The outside sends no stream in: where the plasma just inside moves toward the
- * box faster than a fifth of its thermal speed, the entering particles are drawn at that speed,
- * with the same temperature (withoutStreamTowardsTheBox says why).
+ * plus one incoming fast wave of amplitude a, the same for every population. The particles alone
+ * carry the wave. B: plain mirror (see FieldBoundaryConditionDivergenceFreeTransverseNeumann); the
+ * wave's B forms inside, from E_t = -(Ve x B)_t.
  *
  * What the wave is measured against (the outside is not known, the face must be told what it
  * sends in): the plasma a few cells inside the box (insideBandOffset, faceCellWave),
@@ -45,10 +42,6 @@ inline constexpr double openFaceDensityMin = 1e-6;
 //! of amplitude u_inc / cf comes in, the amplitude of the inverted reflection it cancels
 inline constexpr double openFaceWaveGain = 0.5;
 
-//! the share of its normal thermal speed up to which the ghost follows an inward bulk velocity
-//! (withoutStreamTowardsTheBox): twice the noise of the mean velocity of 100 particles
-inline constexpr double openFaceInwardStreamTolerance = 0.2;
-
 
 struct OpenFaceOptions
 {
@@ -57,23 +50,6 @@ struct OpenFaceOptions
     //! (fast: W, and Alfvén) are read (faceCellWave); >= faceSumBandDepth, so that the inside
     //! band does not overlap the band of the fit
     int insideBandOffset = 8;
-    double ionGamma
-        = 3.; //!< experiment: the ion gamma of the fast speed (cf^2 = (g Pinn + Pe + Bt^2) / rho)
-    bool fastWaveRule = true; //!< experiment: false = rule 3 off, no incoming fast wave (a = 0)
-    bool alfvenRule   = true; //!< experiment: false = rule 4 off, face-node charge flux untouched
-    //! experiment: false = the ghost keeps any inward bulk velocity (no rule 2)
-    bool inwardStreamLimit = true;
-    //! experiment (cross with the Daughton face): the entrants are counted from the inward flux of
-    //! the ghost state (Daughton Eqs. 7-8) with flux-weighted velocities (Eqs. 9-13), not drawn
-    //! as a reservoir; they still enter in a straight line
-    bool fluxCounter = false;
-
-    //! the share of the normal thermal speed up to which the ghost follows an inward stream
-    NO_DISCARD double inwardStreamTolerance() const
-    {
-        return inwardStreamLimit ? openFaceInwardStreamTolerance
-                                 : std::numeric_limits<double>::infinity();
-    }
 };
 
 
@@ -88,11 +64,10 @@ struct PopulationFit
 struct FaceCellInput
 {
     std::span<PopulationFit const> populations;
-    double Bt2;           //!< square of the tangential magnetic field at the face cell
-    double Pe;            //!< electron pressure
-    Side side;            //!< Upper: the box is below the face along the normal, Lower: above
-    std::size_t normal;   //!< direction of the face's normal: 0, 1 or 2
-    double ionGamma = 3.; //!< experiment: ion gamma of cf
+    double Bt2;         //!< square of the tangential magnetic field at the face cell
+    double Pe;          //!< electron pressure
+    Side side;          //!< Upper: the box is below the face along the normal, Lower: above
+    std::size_t normal; //!< direction of the face's normal: 0, 1 or 2
 };
 
 
@@ -377,7 +352,7 @@ namespace open_face_detail
     //! cf^2 = (3 Pinn + Pe + Bt^2) / rho, 0 where no population has a state
     inline double fastSpeedSquared(FaceCellInput const& input, Bulk const& bulk)
     {
-        return bulk.rho > 0. ? (input.ionGamma * bulk.Pinn + input.Pe + input.Bt2) / bulk.rho : 0.;
+        return bulk.rho > 0. ? (3. * bulk.Pinn + input.Pe + input.Bt2) / bulk.rho : 0.;
     }
 
 
@@ -460,42 +435,6 @@ namespace open_face_detail
     {
         return {.a  = std::clamp(unclampedA, -options.maxAmplitude, options.maxAmplitude),
                 .cf = wave.cf};
-    }
-
-
-    //! sqrt(P_nn / n), the thermal speed along the normal; 0 where there is no plasma
-    inline double normalThermalSpeedOf(daughton::Moments const& state, std::size_t const normal)
-    {
-        bool const hasPlasma = state.n > 0.;
-        if (!hasPlasma)
-            return 0.;
-        double const normalPressure = state.P[daughton::pairIndex(normal, normal)];
-        return std::sqrt(std::max(normalPressure, 0.) / state.n);
-    }
-
-
-    /**
-     * @brief @p state with its inward bulk velocity along the normal limited to
-     * @p tolerance times its normal thermal speed (OpenFaceOptions::inwardStreamTolerance); a
-     * slower one, an outward one, P (about U, so the temperature) and the tangential velocity are
-     * kept.
-     *
-     * Why no stream: the one thing known of the outside of an open (outflow) face is that it
-     * sends no stream in, particles enter by their thermal motion. A copy of an inward bulk
-     * velocity feeds a stream into the box, as if a reconnection site sat just outside it.
-     * Why a tolerance: a cut at 0 is a one-way valve, the fluctuations of a plasma at rest pass
-     * outward and not inward, and the box leaks (both measured on a Harris sheet).
-     */
-    inline daughton::Moments
-    withoutStreamTowardsTheBox(daughton::Moments state, Side const side, std::size_t const normal,
-                               double const tolerance = openFaceInwardStreamTolerance)
-    {
-        double const inwardSpeedLimit   = tolerance * normalThermalSpeedOf(state, normal);
-        double const inwardSpeed        = -outwardSign(side) * state.U[normal];
-        bool const streamsTowardsTheBox = inwardSpeed > inwardSpeedLimit;
-        if (streamsTowardsTheBox)
-            state.U[normal] = -outwardSign(side) * inwardSpeedLimit;
-        return state;
     }
 
 
@@ -621,8 +560,6 @@ inline FaceCellWave faceCellWave(FaceCellInput const& input, NormalState const& 
     auto const wave = incomingWave(input);
     if (!wave)
         return {};
-    if (!options.fastWaveRule)
-        return withoutWave(*wave);
     auto const W = invariantOfInside(inside, *wave);
     if (!W)
         return withoutWave(*wave);
@@ -631,27 +568,24 @@ inline FaceCellWave faceCellWave(FaceCellInput const& input, NormalState const& 
 
 
 /**
- * @brief One population's ghost state: its drawableState of @p fitted, without a stream toward
- * the box, with @p wave added (n_g = (1 + a) n, U_g = U - outward cf a e_n, P_g = (1 + a) P);
+ * @brief One population's ghost state: its drawableState of @p fitted with
+ * @p wave added (n_g = (1 + a) n, U_g = U - outward cf a e_n, P_g = (1 + a) P);
  * nothing if the population has no state there, before or after the wave (a wave with a < 0
  * can take a population just above the density floor below it; the table stores it empty, a
  * refined level draws the table's state instead). The one construction of a ghost: ghostStateWith
  * for every population of a face cell, a refined level's particle condition for its own
  * population (its own fit, the wave of the level-0 table).
  */
-inline std::optional<daughton::Moments>
-populationGhostWith(daughton::Moments const& fitted, FaceCellWave const& wave, Side const side,
-                    std::size_t const normal,
-                    double const inwardStreamTolerance = openFaceInwardStreamTolerance)
+inline std::optional<daughton::Moments> populationGhostWith(daughton::Moments const& fitted,
+                                                            FaceCellWave const& wave,
+                                                            Side const side,
+                                                            std::size_t const normal)
 {
     using namespace open_face_detail;
     auto const drawable = drawableState(fitted);
     if (!drawable)
         return std::nullopt;
-    // the wave may still push inward: the pressure response, not clipped
-    auto const ghost
-        = withWave(withoutStreamTowardsTheBox(*drawable, side, normal, inwardStreamTolerance), wave,
-                   side, normal);
+    auto const ghost                = withWave(*drawable, wave, side, normal);
     bool const drawableAfterTheWave = drawableState(ghost).has_value();
     if (!drawableAfterTheWave)
         return std::nullopt;
@@ -665,21 +599,17 @@ populationGhostWith(daughton::Moments const& fitted, FaceCellWave const& wave, S
  * empty (n = 0) for a population with no state. @p wave need not be the cell's own:
  * OpenFaceState gives it a smoothed a.
  *
- *     U_n outward -> max(U_n outward, -t sqrt(P_nn / n))   no stream in; t: tolerance (0.2)
  *     n_g = (1 + a) n ;  U_g = U - outward cf a e_n ;  P_g = (1 + a) P     (P / n unchanged)
  */
-inline FaceCellGhost ghostStateWith(FaceCellInput const& input, FaceCellWave const& wave,
-                                    double const inwardStreamTolerance
-                                    = openFaceInwardStreamTolerance)
+inline FaceCellGhost ghostStateWith(FaceCellInput const& input, FaceCellWave const& wave)
 {
     FaceCellGhost ghost{.a = wave.a, .cf = wave.cf, .populations = {}};
     ghost.populations.reserve(input.populations.size());
-    std::ranges::transform(input.populations, std::back_inserter(ghost.populations),
-                           [&](PopulationFit const& fit) {
-                               return populationGhostWith(fit.moments, wave, input.side,
-                                                          input.normal, inwardStreamTolerance)
-                                   .value_or(daughton::Moments{});
-                           });
+    std::ranges::transform(
+        input.populations, std::back_inserter(ghost.populations), [&](PopulationFit const& fit) {
+            return populationGhostWith(fit.moments, wave, input.side, input.normal)
+                .value_or(daughton::Moments{});
+        });
     return ghost;
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Open boundary with a refined level touching the face: checks F1 and F2 of IMPL_SPEC_AMR_v1.
+Open boundary with a refined level touching the face.
 
 The warm uniform wind of wind.py (n 1, V 0.5, B_z 1, vth 0.3, T_e 0.1: V = 0.43 c_f) in a 2D box of 80 x 20
 cells (dx 0.5, periodic in y), in at x-lower, out at x-upper, and a STATIC level-1 box of 16 x 16 coarse cells

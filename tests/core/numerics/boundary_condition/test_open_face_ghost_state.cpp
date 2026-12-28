@@ -352,16 +352,11 @@ TEST(OpenFaceGhostState, AnOffDiagonalPressureIsScaledAndLeavesTheAmplitude)
 }
 
 
-// ------------------------------------------------------------------------- no stream in
-//
-// Before the wave, the ghost's bulk velocity along the outward normal is max(U_n, -t v_n), with
-// t = openFaceInwardStreamTolerance and v_n = sqrt(P_nn / n): the outside of an open face sends
-// no stream in. n, P and the tangential velocity are kept; w and a come from the fitted state,
-// inward velocity included.
+// ------------------------------------------------------------------- moving in or out
 
 namespace
 {
-// a fit with P_nn / n = 0.8 / 1.5, U_n = outward * outwardU; its limit t v_n = 0.146
+// a fit with P_nn / n = 0.8 / 1.5, U_n = outward * outwardU
 Moments fittedMoving(double const outwardU, Side const side, std::size_t const normal)
 {
     double const outward = side == Side::Upper ? 1. : -1.;
@@ -370,13 +365,7 @@ Moments fittedMoving(double const outwardU, Side const side, std::size_t const n
     return fitted;
 }
 
-double inwardSpeedLimitOf(Moments const& fitted, std::size_t const normal)
-{
-    return openFaceInwardStreamTolerance
-           * std::sqrt(fitted.P[pairIndex(normal, normal)] / fitted.n);
-}
-
-// the drawable state with the wave added, nothing else: as before the no-stream rule, to the bit
+// the drawable state with the wave added, nothing else
 Moments withTheWaveOnly(Moments expected, FaceCellWave const& wave, Side const side,
                         std::size_t const normal)
 {
@@ -396,16 +385,14 @@ void expectSameMoments(Moments const& expected, Moments const& actual)
 }
 } // namespace
 
-TEST(OpenFaceGhostState, AStateMovingOutwardOrSlowlyInwardIsDrawnAsItIs)
+TEST(OpenFaceGhostState, TheGhostKeepsTheFittedVelocityAlsoWhenItPointsIntoTheBox)
 {
-    // outward at 0.7, inward at 0.1 (below the limit 0.146), inward exactly at the limit: the
-    // ghost is the drawable state with the wave added, to the bit
+    // the ghost is the drawable state with the wave added, to the bit. A limit on the inward
+    // velocity would block a real inflow, and send a sound pulse of a cold plasma back
     FaceCellWave const wave{.a = 0.1, .cf = 2.};
     for (auto const side : {Side::Lower, Side::Upper})
         for (std::size_t normal = 0; normal < 3; ++normal)
-        {
-            double const atTheLimit = -inwardSpeedLimitOf(fittedMoving(0., side, normal), normal);
-            for (double const outwardU : {0.7, -0.1, atTheLimit})
+            for (double const outwardU : {0.7, -0.1, -0.7})
             {
                 SCOPED_TRACE("normal " + std::to_string(normal) + ", outward U "
                              + std::to_string(outwardU));
@@ -414,78 +401,6 @@ TEST(OpenFaceGhostState, AStateMovingOutwardOrSlowlyInwardIsDrawnAsItIs)
                 ASSERT_TRUE(ghost);
                 expectSameMoments(withTheWaveOnly(fitted, wave, side, normal), *ghost);
             }
-        }
-}
-
-
-TEST(OpenFaceGhostState, AFasterInwardStreamIsCutToTheTolerance)
-{
-    // inward at 0.7 > 0.146: the ghost's U_n is -outward 0.146, then - outward cf a with a wave;
-    // n, P (the temperature) and the tangential velocity are those of the fit, as for any state
-    for (double const a : {0., 0.1})
-        for (auto const side : {Side::Lower, Side::Upper})
-            for (std::size_t normal = 0; normal < 3; ++normal)
-            {
-                SCOPED_TRACE("a " + std::to_string(a) + ", normal " + std::to_string(normal));
-                double const outward = side == Side::Upper ? 1. : -1.;
-                double const cf      = 2.;
-                auto const fitted    = fittedMoving(-0.7, side, normal);
-                auto const ghost
-                    = populationGhostWith(fitted, FaceCellWave{.a = a, .cf = cf}, side, normal);
-                ASSERT_TRUE(ghost);
-
-                double const limit = inwardSpeedLimitOf(fitted, normal);
-                EXPECT_NEAR(-outward * limit - outward * cf * a, ghost->U[normal], tolerance);
-                for (std::size_t direction = 0; direction < 3; ++direction)
-                {
-                    if (direction != normal)
-                    {
-                        EXPECT_EQ(fitted.U[direction], ghost->U[direction]);
-                    }
-                }
-                EXPECT_NEAR((1. + a) * fitted.n, ghost->n, tolerance);
-                for (std::size_t component = 0; component < fitted.P.size(); ++component)
-                    EXPECT_NEAR((1. + a) * fitted.P[component], ghost->P[component], tolerance);
-            }
-}
-
-
-TEST(OpenFaceGhostState, WithoutTemperatureAlongTheNormalAnyInwardStreamIsCut)
-{
-    // a cold population (P = 0) and an empty one (n = 0): no thermal speed, so no tolerance: the
-    // inward U_n is cut to 0, as a hard cut would. The empty one never reaches a ghost
-    // (drawableState refuses it): the cut itself must not divide by its n
-    for (auto const side : {Side::Lower, Side::Upper})
-    {
-        double const outward = side == Side::Upper ? 1. : -1.;
-        Moments cold         = maxwellian(1., {0., 0.4, 0.}, 0.);
-        cold.U[0]            = -outward * 0.3;
-        auto const ghost     = populationGhostWith(cold, FaceCellWave{}, side, 0);
-        ASSERT_TRUE(ghost);
-        EXPECT_EQ(0., ghost->U[0]);
-        EXPECT_EQ(0.4, ghost->U[1]);
-
-        Moments empty  = maxwellian(0., {0., 0., 0.}, 1.);
-        empty.U[0]     = -outward * 0.3;
-        auto const cut = open_face_detail::withoutStreamTowardsTheBox(empty, side, 0);
-        EXPECT_EQ(0., cut.U[0]);
-    }
-}
-
-
-TEST(OpenFaceGhostState, OfTwoPopulationsOnlyTheOneStreamingInwardIsCut)
-{
-    // upper face: the first population leaves at 0.2 along x, the second comes in at 0.4 with
-    // P_nn / n = 1: cut to 0.2 (t = 0.2). They share one wave, after the cut
-    std::vector<PopulationFit> const populations{{maxwellian(1., {0.2, 0., 0.}, 1.), 1.},
-                                                 {maxwellian(1., {-0.4, 0.3, 0.}, 1.), 1.}};
-    auto const input = referenceInput(populations, Side::Upper);
-    auto const ghost = ghostAgainst(input, stifferInside);
-
-    double const cfa = ghost.cf * ghost.a;
-    EXPECT_NEAR(0.2 - cfa, ghost.populations[0].U[0], tolerance);
-    EXPECT_NEAR(-openFaceInwardStreamTolerance - cfa, ghost.populations[1].U[0], tolerance);
-    EXPECT_EQ(0.3, ghost.populations[1].U[1]);
 }
 
 
@@ -519,8 +434,8 @@ TEST(OpenFaceInsideReference, AFreeEndPushesBack)
     // a free end: the stress unchanged (dPi = 0), the outward velocity up by 2 u_inc. The plasma
     // flows in at 0.5 inside and 0.3 at the face (u_inc = 0.1): Mn = 0, no Mach factor, and
     // a = k (W - w) / (rho cf^2) = k rho cf 2 u_inc / (rho cf^2) = 2 k u_inc / cf, from the
-    // fitted (inward) velocity. The ghost does not copy the inward stream (0.3, P_nn / n = 1):
-    // cut to t = 0.2, then pushed into the box by the wave
+    // fitted (inward) velocity. The ghost copies the inward stream (0.3) and the wave pushes it
+    // further into the box
     double const uInc = 0.1;
     NormalState const inside{.Pi = 3., .un = -0.5};
     std::vector<PopulationFit> const freeEnd{referenceFit(-0.5 + 2. * uInc)};
@@ -530,9 +445,8 @@ TEST(OpenFaceInsideReference, AFreeEndPushesBack)
     double const a  = 2. * openFaceWaveGain * uInc / cf;
     EXPECT_GT(a, 0.);
     EXPECT_NEAR(ghost.a, a, tolerance);
-    EXPECT_NEAR(ghost.populations[0].n, 1. + a, tolerance); // denser
-    EXPECT_NEAR(ghost.populations[0].U[0], -openFaceInwardStreamTolerance - cf * a,
-                tolerance); // pushed in
+    EXPECT_NEAR(ghost.populations[0].n, 1. + a, tolerance);           // denser
+    EXPECT_NEAR(ghost.populations[0].U[0], -0.3 - cf * a, tolerance); // pushed in
 }
 
 
@@ -785,14 +699,10 @@ TEST(OpenFaceState, AnEmptyTableThrowsWhenACellReadsIt)
 }
 
 
-TEST(OpenFaceState, ForgetEmptiesTheTableAndOnlyLevel0CanBeSet)
+TEST(OpenFaceState, OnlyLevel0CanBeSet)
 {
     auto face = faceWithThreeCells();
     EXPECT_THROW(face.set(1, {0, 6}, ghostOf(0.3, 2., 0., 1.)), std::runtime_error);
-
-    face.forget();
-
-    EXPECT_THROW((void)face.cellGhost(0, {0, 3}, 0), std::runtime_error);
 }
 
 
@@ -1429,17 +1339,6 @@ TEST(OpenFaceTable, BeforeTheInsideBandHasAPastItsOldestKnownPlasmaIsTheReferenc
     EXPECT_EQ(uniformAmplitude(table), 0.);
     rebuildWithInside(table, 1., 1.2, 0.1, cellSize);
     EXPECT_NEAR(uniformAmplitude(table), 0.1 / 6., tolerance);
-}
-
-
-TEST(OpenFaceTable, ForgetForgetsTheInsideBandOfThePast)
-{
-    double const cellSize = openFaceCarryingMach * std::sqrt(6.) / insideOffset; // delay 1
-    OpenFaceState<2> table{options(), BoundaryLocation::XLower};
-    rebuildWithInside(table, 1., 1.2, 0., cellSize);
-    table.forget();
-    rebuildWithInside(table, 1., 1., 0.6, cellSize); // the only state kept is this one
-    EXPECT_NEAR(uniformAmplitude(table), 0., tolerance);
 }
 
 

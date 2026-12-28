@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Open boundary, uniform wind matrix (PLAN_v4 section 4). Nothing should happen.
+Open boundary, uniform wind. Nothing should happen.
 
 A uniform plasma (n = 1, velocity (V, u_y, 0), uniform B) fills a thin 2D box, 10 periodic cells
 in y. Plasma comes in at x-lower and leaves at x-upper. The uniform state is an exact steady
@@ -14,7 +14,7 @@ The face under test, --upper:
     s1        known ghost state: prescribed-hybrid-face, fixed_B = fixed_E = False (mirror fields),
               particles drawn from the known wind, also when it points out of the box
     exact     the same with fixed_B = fixed_E = True (B and E imposed)
-    open      the open face of IMPL_SPEC_v1: the ghost state is the fit plus the incoming wave
+    open      the open face: the ghost state is the fit plus the incoming wave
               measured against the plasma --reference-inside cells inside the box
     periodic  no face at all: the noise reference of the same box
 --lower: inflow (super-magnetofast-hybrid-inflow, default), or s1 / exact / open.
@@ -27,7 +27,7 @@ Cases of the ladder (speeds in units of the fast speed c_f printed at start-up):
 Output, in <out>/ (default <worktree>/build/runs/wind/<name>):
     profiles.npz   time series of the profiles along x, mean over y, each field at its own nodes
     face_maps.npz  time series of the 2D maps of B_z, B_x, n (level 0, own nodes, float32)
-    report.txt     the gates of PLAN_v4 section 4 (also printed)
+    report.txt     the gates (also printed)
     spacetime.png, profiles.mp4   the y-averaged run (movies.wind_movie)
     face.mp4       the last 30 cells in 2D (B_z, B_x, n) and the rms over y versus x and t
                    (movies.face_movie): a pattern along the face is invisible in every y mean
@@ -697,7 +697,7 @@ def key_numbers(data, wind, args, late, face_structure):
 
 
 def write_gates(out, args, report, numbers, reference_text):
-    """gates.json: what the matrix runner (wind_matrix.py) reads back."""
+    """gates.json: the gates for a script to read back."""
     content = {"run": out.name, "args": vars(args), "passed": not report.failed, "reference": reference_text,
                "gates": report.gates, "numbers": numbers}
     (out / "gates.json").write_text(json.dumps(content, indent=1, default=str) + "\n")
