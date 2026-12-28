@@ -140,9 +140,10 @@ namespace amr
             = 0;
 
         // fit the table of the open faces from the ions, B and the electron pressure, for the
-        // coarse step of duration dt that starts at time (level 0 only)
+        // coarse step of duration dt that starts at time (once, for every level of the hierarchy)
         virtual void updateOpenFaceStates(IonsT& ions, VecFieldT& B, FieldT& electronPressure,
-                                          level_t& level, double const time, double const dt)
+                                          hierarchy_t const& hierarchy, double const time,
+                                          double const dt)
             = 0;
 
         // hold the incoming Alfvén wave on the nodes of the open faces, once the ion moments are

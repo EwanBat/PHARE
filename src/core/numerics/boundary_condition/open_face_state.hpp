@@ -679,8 +679,8 @@ private:
         /**
          * @brief Add the record of the cell of the band's layer @p layerOfBand (0: its first
          * layer, the nearest to the face). B and P_e come from the first record of the first
-         * layer only: the records come in cell-then-value order (inCellOrder_), so the choice
-         * does not depend on the ranks.
+         * layer that holds B (a finer level's holds none): the records come in cell-then-value
+         * order (inCellOrder_), so the choice does not depend on the ranks.
          */
         void add(BandCellRecord<dim> const& record, int const layerOfBand)
         {
@@ -688,9 +688,9 @@ private:
             for (std::size_t population = 0; population < record.sums.size(); ++population)
                 meanSumsPerBandCell[population] += record.sums[population];
 
-            auto const layer                     = static_cast<std::size_t>(layerOfBand);
-            bool const isFirstRecordOfFirstLayer = layer == 0 and !layersHeld[0];
-            if (isFirstRecordOfFirstLayer)
+            auto const layer            = static_cast<std::size_t>(layerOfBand);
+            bool const BIsStillNotKnown = layer == 0 and std::isnan(B[0]);
+            if (BIsStillNotKnown)
             {
                 B  = record.B;
                 Pe = record.Pe;

@@ -53,6 +53,10 @@
  * a patch touching the face fits the state of its own face cells from its own band (heldBandMean,
  * no communication: a sheet resolved by that level only keeps its fine profile), and takes the
  * wave (a, cf) from the table, for the level-0 cell that contains the fine one.
+ *
+ * Under a finer level the table takes the particles of that level (refinedBandCellRecords), not
+ * those of level 0 below them: particles never go from a level to the coarser one, so the two
+ * plasmas can drift apart, and the wave must answer the one that is at the face.
  */
 namespace PHARE::core
 {
@@ -300,17 +304,20 @@ namespace open_face_fit_detail
     }
 
 
-    //! the sums of each population in @p cell, in the ions' order
-    template<typename ParticleArrayT>
+    //! the sums of each population over @p cells, in the ions' order, without the cells under a
+    //! finer level (@p finerBoxes, in the indices of @p cells)
+    template<typename ParticleArrayT, std::size_t dim>
     NO_DISCARD std::vector<daughton::Sums>
     sumsOfEachPopulation(std::vector<ParticleArrayT const*> const& populations,
-                         std::array<int, ParticleArrayT::dimension> const& cell)
+                         Box<int, dim> const& cells, std::vector<Box<int, dim>> const& finerBoxes)
     {
-        std::vector<daughton::Sums> sums;
-        sums.reserve(populations.size());
-        std::ranges::transform(
-            populations, std::back_inserter(sums),
-            [&](ParticleArrayT const* particles) { return cellSums(*particles, cell); });
+        std::vector<daughton::Sums> sums(populations.size());
+        for_each_point(cells, [&](auto const& point) {
+            if (isIn(point, finerBoxes))
+                return;
+            for (std::size_t population = 0; population < populations.size(); ++population)
+                sums[population] += cellSums(*populations[population], point.toArray());
+        });
         return sums;
     }
 } // namespace open_face_fit_detail
@@ -375,13 +382,17 @@ electronPressureOfFaceCell(FieldT const* Pe, GridLayoutT const& layout,
  * @param B the magnetic field, read on the patch's own cells and nodes only.
  * @param Pe the electron pressure; null where it is not computed yet: the records then hold NaN,
  * and the table has no wave there.
+ * @param finerBoxes the boxes of the next finer level, in level-0 indices: the sums of a cell under
+ * them are 0 here, the finer levels give them (refinedBandCellRecords). B and P_e are always level
+ * 0's: the solver sends E and the ion moments of a finer level down to it.
  */
 template<std::size_t dim, typename ParticleArrayT, typename PressureFieldT, typename VecFieldT,
          typename GridLayoutT>
 NO_DISCARD std::vector<BandCellRecord<dim>>
 bandCellRecords(OpenFaceBandOnPatch<dim> const& band,
                 std::vector<ParticleArrayT const*> const& populations, VecFieldT const& B,
-                PressureFieldT const* Pe, GridLayoutT const& layout)
+                PressureFieldT const* Pe, GridLayoutT const& layout,
+                std::vector<Box<int, dim>> const& finerBoxes = {})
 {
     std::vector<BandCellRecord<dim>> records;
     if (!band.heldCells)
@@ -392,14 +403,61 @@ bandCellRecords(OpenFaceBandOnPatch<dim> const& band,
         auto const cell = point.toArray();
         if (!band.isInABand(cell))
             return;
-        BandCellRecord<dim> record{
-            .cell = cell, .sums = open_face_fit_detail::sumsOfEachPopulation(populations, cell)};
+        BandCellRecord<dim> record{.cell = cell,
+                                   .sums = open_face_fit_detail::sumsOfEachPopulation(
+                                       populations, Box<int, dim>{cell, cell}, finerBoxes)};
         if (band.startsABand(cell))
         {
             record.B  = magneticFieldOfFaceCell(B, layout, band, cell);
             record.Pe = electronPressureOfFaceCell(Pe, layout, band, cell)
                             .value_or(BandCellRecord<dim>::notMeasuredHere);
         }
+        records.push_back(std::move(record));
+    });
+    return records;
+}
+
+
+/**
+ * @brief What a patch of a finer level adds to the records of the level-0 cells it covers: the
+ * sums of its particles there, as densities of the level-0 cell (the sums of a cell are densities:
+ * divided by the number of fine cells in it). No B, no P_e.
+ *
+ * @param band the band of the face on level 0, seen from the patch's box coarsened to level 0.
+ * @param patchCells the patch's box, in its own indices.
+ * @param ratioToRoot fine cells in a level-0 cell, along each direction.
+ * @param finerBoxes the boxes of the next finer level, in the indices of @p patchCells.
+ */
+template<std::size_t dim, typename ParticleArrayT>
+NO_DISCARD std::vector<BandCellRecord<dim>>
+refinedBandCellRecords(OpenFaceBandOnPatch<dim> const& band, Box<int, dim> const& patchCells,
+                       int const ratioToRoot, std::vector<Box<int, dim>> const& finerBoxes,
+                       std::vector<ParticleArrayT const*> const& populations)
+{
+    std::vector<BandCellRecord<dim>> records;
+    if (!band.heldCells)
+        return records;
+
+    for_each_point(*band.heldCells, [&](auto const& point) {
+        auto const cell = point.toArray();
+        if (!band.isInABand(cell))
+            return;
+        Box<int, dim> fineCells{cell, cell};
+        double share = 1.;
+        for (std::size_t direction = 0; direction < dim; ++direction)
+        {
+            fineCells.lower[direction] = cell[direction] * ratioToRoot;
+            fineCells.upper[direction] = fineCells.lower[direction] + ratioToRoot - 1;
+            share /= ratioToRoot;
+        }
+        auto const held = fineCells * patchCells;
+        if (!held)
+            return;
+        BandCellRecord<dim> record{
+            .cell = cell,
+            .sums = open_face_fit_detail::sumsOfEachPopulation(populations, *held, finerBoxes)};
+        for (auto& sums : record.sums)
+            sums *= share;
         records.push_back(std::move(record));
     });
     return records;
