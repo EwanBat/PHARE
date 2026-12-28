@@ -13,6 +13,7 @@
 // The prescribed-hybrid-face and open (hybrid) faces follow, each with its own map.
 
 #include "core/boundary/boundary_factory.hpp"
+#include "core/boundary/boundary_manager.hpp"
 #include "core/data/particles/particle_array.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition_inflow.hpp"
 #include "initializer/data_provider.hpp"
@@ -409,6 +410,35 @@ TEST(PrescribedHybridFaceFactory, withBothFieldsFixedItIsTheSuperMagnetofastHybr
                   prescribed->getFieldCondition(quantity)->getType());
     EXPECT_EQ(FBC::None, prescribed->getFieldCondition(Scalar::rho)->getType());
     expectTheParticlesOfAHybridInflow(prescribed);
+}
+
+
+// it draws a stock in the edges and corners it touches, so it owns them, whichever fields it fixes
+TEST(PrescribedHybridFaceFactory, ownsItsEdgesAndCornersAsTheHybridInflowDoes)
+{
+    using Manager = BoundaryManager<GridLayout1D, Field1D, ParticleArrayT>;
+    using enum BoundaryLocation;
+
+    for (auto const& face : {inflowDict(), prescribedFaceDict(false, false),
+                             prescribedFaceDict(false, true), prescribedFaceDict(true, true)})
+    {
+        PHAREDict dict;
+        dict["xlower"] = face;
+        for (auto const other : {"xupper", "ylower", "yupper", "zlower", "zupper"})
+            dict[other]["type"] = static_cast<int>(BoundaryType::Outflow);
+        Manager const manager{dict,
+                              scalars,
+                              vectors,
+                              {.populations    = populations,
+                               .priorityPolicy = Manager::PriorityPolicy::InflowThenDirection}};
+
+        EXPECT_EQ(XLower, manager.getMasterBoundaryLocation(Codim2BoundaryLocation::XLower_YLower));
+        EXPECT_EQ(XLower, manager.getMasterBoundaryLocation(Codim2BoundaryLocation::XLower_ZUpper));
+        EXPECT_EQ(XLower,
+                  manager.getMasterBoundaryLocation(Codim3BoundaryLocation::XLower_YUpper_ZLower));
+        // away from it: the higher direction
+        EXPECT_EQ(YLower, manager.getMasterBoundaryLocation(Codim2BoundaryLocation::XUpper_YLower));
+    }
 }
 
 
