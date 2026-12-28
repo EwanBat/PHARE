@@ -15,13 +15,18 @@ namespace PHARE::core
  * @brief Particle boundary condition for an outflow boundary (hybrid side of the "outflow" type):
  * particles leave, nothing comes back.
  *
- * Leavers. The condition does not touch the particles. The ion updater already does the work at
- * the real push: a domain particle that crosses the face lands in a ghost cell beyond it, which
- * is not in the non-level-ghost box (nothing beyond a physical face is), so it is erased with the
- * other particles that left the domain, and it is not deposited. Nothing is kept beyond the face.
+ * Leavers. For the domain particles, the ion updater already does the work at the real push: a
+ * particle that crosses the face lands in a ghost cell beyond it, which is not in the
+ * non-level-ghost box (nothing beyond a physical face is), so it is erased with the other
+ * particles that left the domain, and it is not deposited.
  *
  *              ghost │ domain
  *        erased  x <─┼── o     real push: the updater drops it (IonUpdater::updateAndDepositAll_)
+ *
+ * The updater keeps the level ghost particles beyond the faces, though: a stock particle of an
+ * inflow face (which owns the corner it shares with this face) pushed along this face would stay
+ * in front of it, then enter the domain as an extra ion. The condition erases them at the Leavers
+ * moment, so nothing is kept beyond the face.
  *
  * Face nodes. Nothing is deposited beyond the face, so a node whose shape crosses the face gets
  * only the part of its shape that is inside. After each deposit (PredictedMoments, Moments),
@@ -35,14 +40,14 @@ namespace PHARE::core
  *         2       1/2      47/48     1
  *         3       1/2      23/24     1
  *
- * Only the particle moments of the population (density, flux) are touched: B, E and the other
- * fields at the face are the field conditions' job. Along the face the whole node row is scaled,
- * ghost nodes at the patch ends included: at orders 2 and 3 a patch deposits there on nodes a
- * neighbour owns, and the border sums add that part to the neighbour's.
- * The scaling is linear, so each patch scales its own part and the border sums still add up.
- * Where two outflow faces meet, each face scales its own nodes: a corner node is scaled by both,
- * which is right because the shape is a product of 1D shapes. Boxes of a corner or an edge
- * (codimension > 1) are skipped, so each face scales once.
+ * Of the fields, only the particle moments of the population (density, flux) are touched: B, E and
+ * the others at the face are the field conditions' job. Along the face the whole node row is
+ * scaled, ghost nodes at the patch ends included: at orders 2 and 3 a patch deposits there on nodes
+ * a neighbour owns, and the border sums add that part to the neighbour's. The scaling is linear, so
+ * each patch scales its own part and the border sums still add up. Where two outflow faces meet,
+ * each face scales its own nodes: a corner node is scaled by both, which is right because the shape
+ * is a product of 1D shapes. Boxes of a corner or an edge (codimension > 1) are skipped, so each
+ * face scales once.
  *
  * On a refined level too: the face nodes are completed after the level ghost particles are
  * deposited (SolverPPC::moveIons_), so their part of a cut node is scaled as well.
@@ -77,11 +82,12 @@ public:
     //! number of nodes, from the face, whose shape crosses the face
     static constexpr std::size_t cutNodes = interp_order == 1 ? 1 : 2;
 
-    /** @brief Outflow acts after each deposit: PredictedMoments and Moments. */
+    /** @brief Outflow acts after each deposit (PredictedMoments, Moments), and at Leavers. */
     bool actsAt(ParticleBoundaryStage const stage) const override
     {
         return stage == ParticleBoundaryStage::PredictedMoments
-               or stage == ParticleBoundaryStage::Moments;
+               or stage == ParticleBoundaryStage::Moments
+               or stage == ParticleBoundaryStage::Leavers;
     }
 
     bool actsOnRefinedLevels() const override { return true; }
@@ -95,6 +101,11 @@ public:
                Box<int, dimension> const& ghostBox, GridLayoutT const& gridLayout,
                double const /*time*/) override
     {
+        if (stage == ParticleBoundaryStage::Leavers)
+        {
+            data.levelGhostParticles.erase_in(ghostBox);
+            return;
+        }
         if (!actsAt(stage) or !isFaceBox(ghostBox, gridLayout.AMRBox()))
             return;
 

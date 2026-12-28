@@ -18,6 +18,8 @@
 //     does (each particle has its own weight, used as a label), and nothing is kept beyond the face
 // P3  plasma at rest everywhere: the density and the flux at the nodes near the face follow the
 //     free-streaming profile, the face nodes once completed by the condition included
+// P4  next to an inflow face: the ions of the inflow's corner stock pushed in front of the outflow
+//     face are erased, on the 4 faces (they would enter the patch later as extra ions)
 //
 // In 20 steps of 0.01 a particle moves at most (u + 5 vth) 0.2 = 1.1 = 11 cells: from 12 cells deep
 // nothing reaches the far face, and the plasma keeps 14 cells of margin along the face. So in P1
@@ -370,6 +372,61 @@ TYPED_TEST(OutflowFaces, theFaceNodesReadTheFreeStreamingProfile)
             EXPECT_NEAR(expN, meanN, 0.03) << "node " << k;
             EXPECT_NEAR(expF, meanF, 0.04) << "node " << k;
         }
+    }
+}
+
+
+// P4: a face that shares a corner with an inflow face (which owns the corner box and its stock).
+// The wind blows along the outflow face, so stock particles of the corner land in front of it. The
+// updater keeps them (beyond the faces), and the inflow empties only its own boxes: the outflow
+// must erase them, or they come back into the patch.
+//
+//        corner stock │ in front of the outflow face
+//               o ────┼──► o   erased at Leavers
+//     ────────────────┼─────── outflow face
+//         inflow      │ patch
+TYPED_TEST(OutflowFaces, theCornerStockOfAnInflowFaceDoesNotStayInFrontOfTheFace)
+{
+    constexpr auto interp = TestFixture::interp;
+    using S               = typename TestFixture::S;
+    double const dt       = 0.01;
+
+    for (auto const& face : faces2D)
+    {
+        SCOPED_TRACE(std::string{face.name} + ", order " + std::to_string(interp));
+        typename TestFixture::OneFace w{face, dt};
+        auto const& box = w.world.patches[0]->box;
+        Face const wind = faces2D[2 * face.along()]; // the lower face at the end of the outflow one
+
+        std::array<double, 3> V{0., 0., 0.};
+        V[wind.axis] = 2.5;
+        typename S::Inflow_t inflow{1., V, {1., 1., 1.}, ParticleBoundaryInfo{"protons", 100, 7}};
+
+        // along the inflow face, its ghost box stops at the physical corners: the corner is apart
+        auto const last   = box.upper[wind.along()];
+        auto const front  = beyond(box, wind, S::ghostWidth, 0, last);
+        auto const corner = face.side < 0
+                                ? beyond(box, wind, S::ghostWidth, -S::ghostWidth, -1)
+                                : beyond(box, wind, S::ghostWidth, last + 1, last + S::ghostWidth);
+        for (auto const& ghostBox : {front, corner})
+            w.world.rules[0].push_back({&inflow, 0, wind.location, ghostBox});
+
+        // the same for the outflow face
+        auto const inFront           = beyond(box, face, S::ghostWidth, 0, box.upper[face.along()]);
+        w.world.rules[0][0].ghostBox = inFront;
+
+        w.world.init(0.);
+        std::size_t kept = 0;
+        for (std::size_t step = 1; step <= 20; ++step)
+        {
+            w.world.step(step * dt);
+            for (auto const& p : w.pop().levelGhost)
+                kept += isIn(p.iCell, inFront);
+        }
+        std::cout << "[measured] P4 order " << interp << " " << face.name
+                  << ": stock kept in front of the face, summed over 20 steps " << kept << "\n";
+        EXPECT_GT(w.pop().domain.size(), 1000u); // the wind does enter
+        EXPECT_EQ(0u, kept);
     }
 }
 

@@ -62,12 +62,14 @@ enum class ParticleBoundaryConditionType : int {
  *     Refill          redraw the stock (from  -                       -
  *                     the temp stock)
  *     Moments         deposit the stock       complete the face nodes make rho and F symmetric
- *     Leavers         erase the strays        -                       mirror leavers, give back
+ *     Leavers         erase the strays        erase the stock pushed  mirror leavers, give back
+ *                                             in front of the face
  *
  * The "stock" is the set of particles kept in the ghost cells beyond the face. The "strays" are
  * stock particles that the real push took into a neighbour's cells (see strayBoxes): for inflow,
  * a copy (the neighbour drew the same particle). Outflow keeps no stock: the updater erases the
- * particles that cross the face, and Outflow only completes the nodes the face cuts.
+ * particles that cross the face, and Outflow erases the stock of an adjacent inflow face that the
+ * push took in front of it. It also completes the nodes the face cuts.
  */
 enum class ParticleBoundaryStage : int {
     Init,
