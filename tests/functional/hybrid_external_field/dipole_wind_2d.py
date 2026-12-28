@@ -33,9 +33,10 @@ from pyphare.simulator.simulator import Simulator, startMPI
 ph.NO_GUI()
 
 cells, dl = (80, 240), (0.5, 0.5)
-# 2.5 crossings of the box. Later (t = 27 to 34) the run dies at the outflow faces along y: the wind
-# slides along them, their ions leave and none come back
-time_step, final_time = 0.01, 20.0
+time_step, final_time = 0.01, 40.0  # 5 crossings of the box
+# the default, 1e-4, lets waves of 2 to 4 cells grow near the outflow faces along y until the run
+# dies (t = 27 to 34)
+hyper_resistivity = 0.01
 V = 5.0
 B_wind = np.array([0.0, 0.6, 0.8])
 vth, Te = 0.3, 0.1
@@ -89,6 +90,7 @@ def run(diag_dir, mask_layer):
         final_time=final_time,
         cells=cells,
         dl=dl,
+        hyper_resistivity=hyper_resistivity,
         refinement_boxes={},
         domain_boundaries={
             "xlower": {
