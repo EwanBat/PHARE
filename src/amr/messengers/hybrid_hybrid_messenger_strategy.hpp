@@ -474,22 +474,25 @@ namespace amr
 
         /**
          * @brief Fit the face table of every open face, for the coarse step of duration @p dt
-         * that starts at @p time (IMPL_SPEC_AMR_v1 1.2): on level 0 only, the same table on
-         * every rank; the finer levels read it during their sub-steps. Nothing on a finer level.
+         * that starts at @p time (IMPL_SPEC_AMR_v1 1.2): once for the whole @p hierarchy, whose
+         * levels are all at @p time then, the same table on every rank; the finer levels read it
+         * during their sub-steps.
          *
          * Each rank records the band cells of its level-0 patches (each population's sums over
-         * the domain particles of the cell, and B and P_e of a face cell: open_face_fit.hpp), every
-         * rank gathers every rank's records, and each face's state rebuilds its table from them
-         * (band sums per face cell, the history of the inside band over @p dt, smoothed wave,
-         * ghost state).
+         * the domain particles of the cell, and B and P_e of a face cell: open_face_fit.hpp), with
+         * the particles of the finest level where a finer one covers the face; every rank gathers
+         * every rank's records, and each face's state rebuilds its table from them (band sums per
+         * face cell, the history of the inside band over @p dt, smoothed wave, ghost state).
          *
          * MPI collective: every rank calls it at the same moments.
          */
         void updateOpenFaceStates(IonsT& ions, VecFieldT& B, FieldT& electronPressure,
-                                  level_t& level, double const /*time*/, double const dt) override
+                                  hierarchy_t const& hierarchy, double const /*time*/,
+                                  double const dt) override
         {
             PHARE_LOG_SCOPE(1, "HybridHybridMessengerStrategy::updateOpenFaceStates");
-            fitOpenFaceTables_(ions, B, electronPressure, ElectronPressure::computed, level, dt);
+            fitOpenFaceTables_(ions, B, electronPressure, ElectronPressure::computed,
+                               *hierarchy.getPatchLevel(rootLevelNumber), dt, &hierarchy);
         }
 
 
@@ -1037,7 +1040,8 @@ namespace amr
         enum class ElectronPressure { computed, notComputedYet };
 
         //! at level creation and after a level-0 regrid: a first fit, with a = 0 since P_e is
-        //! not computed yet. The first step fits again, with P_e
+        //! not computed yet, and from level 0 alone, the finer levels may not exist yet. The first
+        //! step fits again, with P_e and every level
         void initOpenFaceStates_(HybridModel& model, level_t& level)
         {
             constexpr double firstFit = 0.; // the clock of the inside histories does not move
@@ -1047,7 +1051,8 @@ namespace amr
         }
 
         void fitOpenFaceTables_(IonsT& ions, VecFieldT& B, FieldT& electronPressure,
-                                ElectronPressure const pressure, level_t& level, double const dt)
+                                ElectronPressure const pressure, level_t& level, double const dt,
+                                hierarchy_t const* const hierarchy = nullptr)
         {
             // one fit per coarse step, on level 0; every rank takes the same branch (the
             // boundaries are built from the same input on every rank)
@@ -1056,8 +1061,13 @@ namespace amr
                 return;
             throwIfPopulationOrderDiffers_(ions);
 
-            auto const localRecords
-                = localBandCellRecords_(ions, B, electronPressure, pressure, level);
+            auto localRecords = localBandCellRecords_(
+                ions, B, electronPressure, pressure, level,
+                hierarchy ? boxesOfTheNextLevel_(*hierarchy, rootLevelNumber) : Boxes_{});
+            if (hierarchy)
+                for (int fine = rootLevelNumber + 1; fine < hierarchy->getNumberOfLevels(); ++fine)
+                    addRefinedBandCellRecords_(localRecords, ions, *hierarchy, fine,
+                                               domainCells_(level));
             auto const masses = populationMasses_(ions);
             for (auto const location : openFaceLocations_())
                 rebuildFaceTable_(location, localRecords[indexOf_(location)], masses,
@@ -1110,12 +1120,61 @@ namespace amr
             return static_cast<std::size_t>(location);
         }
 
-        //! per face (indexOf_), the records of the band cells of this rank's level-0 patches
-        std::vector<std::vector<core::BandCellRecord<dimension>>>
-        localBandCellRecords_(IonsT& ions, VecFieldT& B, FieldT& electronPressure,
-                              ElectronPressure const pressure, level_t& level) const
+        using Boxes_       = std::vector<core::Box<int, dimension>>;
+        using FaceRecords_ = std::vector<std::vector<core::BandCellRecord<dimension>>>;
+
+        //! the boxes of the level finer than @p levelNumber, from every rank (MPI collective), in
+        //! the indices of @p levelNumber; none for the finest level
+        static Boxes_ boxesOfTheNextLevel_(hierarchy_t const& hierarchy, int const levelNumber)
         {
-            std::vector<std::vector<core::BandCellRecord<dimension>>> records(2 * dimension);
+            Boxes_ boxes;
+            if (levelNumber + 1 >= hierarchy.getNumberOfLevels())
+                return boxes;
+            auto const finer = hierarchy.getPatchLevel(levelNumber + 1);
+            for (auto box : finer->getBoxLevel()->getGlobalizedVersion().getGlobalBoxes())
+                if (!box.isPeriodicImage())
+                {
+                    box.coarsen(finer->getRatioToCoarserLevel());
+                    boxes.push_back(phare_box_from<dimension>(box));
+                }
+            return boxes;
+        }
+
+        //! per face (indexOf_), what this rank's patches of the finer level @p levelNumber hold of
+        //! the band cells of level 0 (core::refinedBandCellRecords)
+        void addRefinedBandCellRecords_(FaceRecords_& records, IonsT& ions,
+                                        hierarchy_t const& hierarchy, int const levelNumber,
+                                        core::Box<int, dimension> const& rootDomainCells) const
+        {
+            auto const finerBoxes = boxesOfTheNextLevel_(hierarchy, levelNumber);
+            auto const level      = hierarchy.getPatchLevel(levelNumber);
+            auto const ratio      = level->getRatioToLevelZero();
+            for (auto& patch : *level)
+            {
+                auto dataOnPatch       = resourcesManager_->setOnPatch(*patch, ions);
+                auto const populations = domainParticlesOnSetPatch_(ions);
+                auto rootBox           = patch->getBox();
+                rootBox.coarsen(ratio);
+                for (auto const location : openFaceLocations_())
+                {
+                    core::OpenFaceBandOnPatch<dimension> const band{
+                        location, rootDomainCells, phare_box_from<dimension>(rootBox),
+                        core::insideBandLayers(openFaceStateAt_(location)->options())};
+                    auto refined = core::refinedBandCellRecords(
+                        band, phare_box_from<dimension>(patch->getBox()), ratio[0], finerBoxes,
+                        populations);
+                    std::ranges::move(refined, std::back_inserter(records[indexOf_(location)]));
+                }
+            }
+        }
+
+        //! per face (indexOf_), the records of the band cells of this rank's level-0 patches, with
+        //! no particles in the cells under @p finerBoxes
+        FaceRecords_ localBandCellRecords_(IonsT& ions, VecFieldT& B, FieldT& electronPressure,
+                                           ElectronPressure const pressure, level_t& level,
+                                           Boxes_ const& finerBoxes) const
+        {
+            FaceRecords_ records(2 * dimension);
             FieldT const* const Pe
                 = pressure == ElectronPressure::computed ? &electronPressure : nullptr;
             auto const domainCells = domainCells_(level);
@@ -1130,7 +1189,8 @@ namespace amr
                     core::OpenFaceBandOnPatch<dimension> const band{
                         location, domainCells, layout.AMRBox(),
                         core::insideBandLayers(openFaceStateAt_(location)->options())};
-                    auto bandRecords = core::bandCellRecords(band, populations, B, Pe, layout);
+                    auto bandRecords
+                        = core::bandCellRecords(band, populations, B, Pe, layout, finerBoxes);
                     std::ranges::move(bandRecords, std::back_inserter(records[indexOf_(location)]));
                 }
             }

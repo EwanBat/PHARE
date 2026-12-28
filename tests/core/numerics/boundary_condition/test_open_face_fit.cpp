@@ -634,6 +634,89 @@ TEST_F(OpenFaceFit2D, aTableNeedsTheWholeBandOfEveryFaceCell)
 }
 
 
+// ---------------------------------------------------------------- under a finer level
+
+TEST_F(OpenFaceFit2D, underAFinerLevelTheTableFollowsTheParticlesOfThatLevel)
+{
+    // level 0 holds the plasma of the fixture; level 1 covers the cells y <= lastCovered over the
+    // whole length in x, with another density and velocity. The two never exchange particles.
+    // In the middle of level 1, level 2 covers the fine cells y 0 and 1 with a third plasma
+    constexpr int lastCovered = 3, ratio = 2;
+    constexpr double fineDensity = 0.4, finestDensity = 0.7;
+    std::array<double, 3> const fineVelocity{-0.3, 0.2, 0.1};
+    auto const refined = [](Box<int, 2> const& cells, int const by) {
+        return Box<int, 2>{{cells.lower[0] * by, cells.lower[1] * by},
+                           {cells.upper[0] * by + by - 1, cells.upper[1] * by + by - 1}};
+    };
+    auto const plasmaOf = [&](Box<int, 2> const& cells, double const density) {
+        ParticleArrayT particles{grow(cells, 1)};
+        loadMaxwellianInBox(particles, cells, density, fineVelocity, vth, ppc, 7,
+                            fnv1a64("protons"), 0);
+        return particles;
+    };
+    Box<int, 2> const covered{{0, 0}, {nX - 1, lastCovered}}, coveredTwice{{0, 0}, {nX - 1, 0}};
+    auto const fineCells = refined(covered, ratio), finestCells = refined(coveredTwice, 4);
+    auto const fine   = plasmaOf(fineCells, fineDensity),
+               finest = plasmaOf(finestCells, finestDensity);
+    std::vector<ParticleArrayT const*> const finePlasma{&fine}, finestPlasma{&finest};
+
+    Patch root{domain};
+    setUniformFields(root);
+    auto const held = particlesIn(domain, plasma);
+    std::vector<ParticleArrayT const*> const rootPlasma{&held};
+    std::vector<Box<int, 2>> const none{};
+    for (auto const location : {BoundaryLocation::XLower, BoundaryLocation::XUpper})
+    {
+        auto const inside = insideBandLayers(faceOptions);
+        OpenFaceBandOnPatch<2> const band{location, domain, domain, inside};
+        auto records = bandCellRecords(band, rootPlasma, root.B, &root.Pe, root.layout, {covered});
+        auto const add
+            = [&](Records const& more) { records.insert(records.end(), more.begin(), more.end()); };
+        // level 1 in two patches: the order of the records and their split do not matter
+        for (Box<int, 2> const part :
+             {Box<int, 2>{{0, 2}, {nX - 1, lastCovered}}, Box<int, 2>{{0, 0}, {nX - 1, 1}}})
+            add(refinedBandCellRecords(OpenFaceBandOnPatch<2>{location, domain, part, inside},
+                                       refined(part, ratio), ratio, {refined(coveredTwice, ratio)},
+                                       finePlasma));
+        add(refinedBandCellRecords(OpenFaceBandOnPatch<2>{location, domain, coveredTwice, inside},
+                                   finestCells, 4, none, finestPlasma));
+
+        // B_z = 0 and P_e not computed: no wave, the ghost is the fit alone
+        for (auto& record : records)
+            record.Pe = BandCellRecord<2>::notMeasuredHere;
+        OpenFaceState<2> state{faceOptions, location}, rootAlone{faceOptions, location};
+        state.rebuild(records, {1.}, xFace(location), 0.);
+        rootAlone.rebuild(
+            bandCellRecords(band, rootPlasma, root.B, static_cast<Field2D*>(nullptr), root.layout),
+            {1.}, xFace(location), 0.);
+        for (int y = 0; y < nY; ++y)
+        {
+            auto const ghost    = state.cellGhost(0, {0, y}, 0);
+            auto const expected = y == 0             ? finestDensity
+                                  : y <= lastCovered ? fineDensity
+                                                     : rootAlone.cellGhost(0, {0, y}, 0).n;
+            EXPECT_NEAR(expected, ghost.n, 1e-12) << "y " << y;
+            if (y <= lastCovered)
+                EXPECT_NEAR(fineVelocity[1], ghost.U[1], 5. * vth[1] / std::sqrt(3. * ppc));
+            else
+                EXPECT_EQ(rootAlone.cellGhost(0, {0, y}, 0).U, ghost.U);
+        }
+    }
+
+    // B and P_e stay those of level 0: a fine record, whose order among the records is random,
+    // never hides them
+    auto const location = BoundaryLocation::XLower;
+    OpenFaceBandOnPatch<2> const band{location, domain, domain, insideBandLayers(faceOptions)};
+    auto records    = bandCellRecords(band, rootPlasma, root.B, &root.Pe, root.layout, {covered});
+    auto const more = refinedBandCellRecords(band, fineCells, ratio, none, finePlasma);
+    records.insert(records.end(), more.begin(), more.end());
+    OpenFaceState<2> state{faceOptions, location};
+    state.rebuild(records, {1.}, xFace(location), 0.);
+    for (int y = 0; y < nY; ++y)
+        EXPECT_GT(state.waveOfCell(0, {0, y}).cf, 0.) << "y " << y;
+}
+
+
 int main(int argc, char** argv)
 {
     ::testing::InitGoogleTest(&argc, argv);

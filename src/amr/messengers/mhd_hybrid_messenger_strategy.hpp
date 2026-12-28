@@ -132,7 +132,7 @@ namespace amr
 
         void updateOpenFaceStates(IonsT& /*ions*/, VecFieldT& /*B*/,
                                   typename VecFieldT::field_type& /*electronPressure*/,
-                                  level_t& /*level*/, double const /*time*/,
+                                  hierarchy_t const& /*hierarchy*/, double const /*time*/,
                                   double const /*dt*/) override
         {
         }

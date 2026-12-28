@@ -579,12 +579,12 @@ void SolverPPC<HybridModel, AMR_Types>::advanceLevel(hierarchy_t const& hierarch
     bool const isRootLevel = levelNumber == 0;
     if (isRootLevel)
     {
-        // the open faces' table for this coarse step, from the state at its start: the particle
-        // conditions of every level read it from StepStart on, the B and E conditions at each
-        // ghost fill. The finer levels' sub-steps reuse it (one fit per coarse step)
+        // the open faces' table for this coarse step, from the state of all levels at its start:
+        // the particle conditions of every level read it from StepStart on, the B and E conditions
+        // at each ghost fill. The finer levels' sub-steps reuse it (one fit per coarse step)
         PHARE_LOG_SCOPE(1, "SolverPPC::advanceLevel::openFaceStates");
         fromCoarser.updateOpenFaceStates(model.state.ions, model.state.electromag.B,
-                                         model.state.electrons.pressure(), level, currentTime,
+                                         model.state.electrons.pressure(), hierarchy, currentTime,
                                          newTime - currentTime);
     }
 

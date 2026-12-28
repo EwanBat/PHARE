@@ -251,6 +251,8 @@ def add_reference_inside_argument(parser):
     parser.add_argument("--no-inward-stream-limit", action="store_true",
                         help="(2026-12-18, Bataille) open faces: the ghost keeps any inward bulk velocity "
                              "(inward_stream_limit False; default: capped at 0.2 v_th,n)")
+    parser.add_argument("--flux-counter", action="store_true",
+                        help="(2026-12-23, Bataille) the flux counter of --daughton-cross alone: the inward speed cap stays")
     parser.add_argument("--daughton-cross", action="store_true",
                         help="(2026-12-18, Bataille) open faces crossed with the Daughton face: flux counter + "
                              "flux-weighted velocities (flux_counter), no inward speed cap; keeps the table fit, the fast "
@@ -259,14 +261,14 @@ def add_reference_inside_argument(parser):
 
 def reference_options(args):
     """The open-face key of --reference-inside, to merge into the face's dict."""
-    cross = {"flux_counter": True} if args.daughton_cross else {}
+    cross = {"flux_counter": True} if args.daughton_cross or args.flux_counter else {}
     unlimited = {"inward_stream_limit": False} if args.daughton_cross or args.no_inward_stream_limit else {}
     return {"reference_inside": args.reference_inside, **cross, **unlimited}
 
 
 def reference_suffix(args):
     """The run-name part of --reference-inside."""
-    return f"_in{args.reference_inside}" + ("_cross" if args.daughton_cross else "_nolim" if args.no_inward_stream_limit else "")
+    return f"_in{args.reference_inside}" + ("_cross" if args.daughton_cross else "_nolim" if args.no_inward_stream_limit else "_counter" if args.flux_counter else "")
 
 
 def alfven_characteristics(profiles):
