@@ -235,6 +235,8 @@ struct InsidePlasma
 {
     std::optional<NormalState> normalState{};         //!< for the fast wave
     std::optional<AlfvenReference> alfvenReference{}; //!< for the Alfvén wave
+
+    void values(auto& archive) { archive(normalState, alfvenReference); }
 };
 
 
@@ -246,6 +248,8 @@ namespace open_face_table_detail
     {
         Value sum{};
         int count = 0;
+
+        void values(auto& archive) { archive(sum, count); }
 
         void add(std::optional<Value> const& value)
         {
@@ -313,11 +317,15 @@ public:
         return oldestKnown != kept_.end() ? partOf(*oldestKnown) : std::nullopt;
     }
 
+    void values(auto& archive) { archive(kept_, sinceTheLastKept_); }
+
 private:
     struct AtTime
     {
         double time;
         InsidePlasma plasma;
+
+        void values(auto& archive) { archive(time, plasma); }
     };
 
     //! the plasmas added since the last one kept, for their mean (each part over the rebuilds
@@ -328,6 +336,8 @@ private:
         int rebuildCount = 0;
         open_face_table_detail::MeanOfKnown<NormalState> normalState{};
         open_face_table_detail::MeanOfKnown<AlfvenReference> alfvenReference{};
+
+        void values(auto& archive) { archive(timeSum, rebuildCount, normalState, alfvenReference); }
 
         void add(double const time, InsidePlasma const& plasma)
         {
@@ -552,6 +562,11 @@ public:
         }
         extent_ = checked_(extent);
     }
+
+
+    //! all that lasts from a step to the next, for the restarts (flat_memory.hpp): not the table,
+    //! rebuilt before anything reads it. Empty on the ranks that do not rebuild it
+    void values(auto& archive) { archive(time_, insideHistories_); }
 
 
     //! empties the table and the inside histories: tests, and whatever must start them afresh

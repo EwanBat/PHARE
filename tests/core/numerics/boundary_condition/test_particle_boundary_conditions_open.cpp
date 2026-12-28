@@ -7,6 +7,7 @@
 
 #include "core/data/ions/particle_initializers/maxwellian_particle_initializer.hpp"
 #include "core/data/particles/particle_array.hpp"
+#include "core/numerics/boundary_condition/flat_memory.hpp"
 #include "core/numerics/boundary_condition/ballistic_advance.hpp"
 #include "core/numerics/boundary_condition/daughton_injection.hpp"
 #include "core/numerics/boundary_condition/open_face_ghost_state.hpp"
@@ -384,6 +385,36 @@ TEST_F(OpenFace2D, withTheFluxCounterTheEntrantsCarryTheInwardFluxToTheRemainder
             EXPECT_NEAR(expectedMomentum, total.momentum, 3. * std::sqrt(total.momentumSquares));
         }
     }
+}
+
+
+// the remainders of the counters are in the restart files: a face that starts afresh lets the
+// same number of particles in, but not at the same steps
+TEST_F(OpenFace2D, theCountersRestoredFromTheirMemoryGoOnWithTheSameEntrants)
+{
+    auto const makeOne = [&] {
+        return make(maxwellianGhost(density, {0.1, 0., 0.}, vth),
+                    {.maxAmplitude = 0.2, .fluxCounter = true});
+    };
+    auto const entrants = [&](auto& open, int const from, int const to) {
+        Arrays arrays{particleBox};
+        Moments moments{layout};
+        std::vector<std::size_t> counts;
+        for (int k = from; k < to; ++k)
+        {
+            auto const result = step(open, arrays, moments, 0.5 + k * dt, BoundaryLocation::XLower);
+            counts.push_back(result.own.count + result.strays.count);
+        }
+        return counts;
+    };
+    auto open = makeOne();
+    entrants(open, 0, 20);
+    auto restored = makeOne(), afresh = makeOne();
+    restoreFlatMemory(restored, flatMemoryOf(open));
+
+    auto const expected = entrants(open, 20, 60);
+    EXPECT_EQ(expected, entrants(restored, 20, 60));
+    EXPECT_NE(expected, entrants(afresh, 20, 60));
 }
 
 

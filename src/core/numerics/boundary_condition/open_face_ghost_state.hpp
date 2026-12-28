@@ -111,6 +111,8 @@ struct NormalState
     double Pi; //!< Pinn + Pe + Bt^2 / 2
     double un;
 
+    void values(auto& archive) { archive(Pi, un); } //!< for the restarts (flat_memory.hpp)
+
     NormalState& operator+=(NormalState const& other)
     {
         Pi += other.Pi;
