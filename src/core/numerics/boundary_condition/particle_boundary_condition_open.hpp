@@ -225,6 +225,9 @@ public:
         }
     }
 
+    //! all that lasts from a step to the next, for the restarts (flat_memory.hpp)
+    void values(auto& archive) { archive(counters_); }
+
 private:
     using Point             = std::array<int, dimension>;
     using particle_type     = ParticleArrayT::value_type;
@@ -924,6 +927,8 @@ private:
         daughton::InjectionCounter counter{};
         double time         = std::numeric_limits<double>::quiet_NaN();
         std::uint64_t count = 0;
+
+        void values(auto& archive) { archive(counter.remainder, time, count); }
     };
     //! one per (level, front cell), kept across steps. shortcut: never pruned, so a refined level
     //! that moves at each regrid keeps its old cells (a few bytes each); prune at regrid if it

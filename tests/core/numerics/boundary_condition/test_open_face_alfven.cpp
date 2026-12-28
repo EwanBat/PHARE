@@ -4,6 +4,7 @@
 
 #include "core/numerics/boundary_condition/open_face_alfven.hpp"
 #include "core/numerics/boundary_condition/open_face_alfven_on_patch.hpp"
+#include "core/numerics/boundary_condition/flat_memory.hpp"
 #include "core/numerics/boundary_condition/open_face_state.hpp"
 
 #include "hybrid_bc_test_fixtures.hpp"
@@ -300,6 +301,37 @@ TEST(OpenFaceAlfvenReference, IsTheLastOneKnownWhereBIsNotMeasured)
     ASSERT_TRUE(reference);
     EXPECT_NEAR(0.1, reference->U[0], tolerance);
     EXPECT_EQ(0.2, reference->B[1]);
+}
+
+
+TEST(OpenFaceRestart, AStateRestoredFromItsMemoryGoesOnToTheBit)
+{
+    // the inside plasma changes at every fit, so what the history holds shows in the table
+    auto const goOn = [](auto& table, int const from, int const to) {
+        for (int k = from; k < to; ++k)
+            table.rebuild(uniformRecords({0.02 * k, 0.1, 0.}, {1., 0.2 + 0.01 * k, 0.}), oneMass,
+                          periodicFace, 0.1);
+    };
+    OpenFaceState<2> table{faceOptions, BoundaryLocation::XLower};
+    goOn(table, 0, 25);
+    auto const memory = flatMemoryOf(table);
+    OpenFaceState<2> restored{faceOptions, BoundaryLocation::XLower};
+    restoreFlatMemory(restored, memory);
+
+    // a table that starts at the restart, to be sure that the history matters
+    OpenFaceState<2> afresh{faceOptions, BoundaryLocation::XLower};
+    goOn(table, 25, 30);
+    goOn(restored, 25, 30);
+    goOn(afresh, 25, 30);
+    EXPECT_EQ(table.packedTable(), restored.packedTable());
+    EXPECT_NE(table.packedTable(), afresh.packedTable());
+
+    auto cut = memory;
+    cut.pop_back();
+    EXPECT_THROW(restoreFlatMemory(restored, cut), std::runtime_error);
+    cut = memory;
+    cut.push_back(0.);
+    EXPECT_THROW(restoreFlatMemory(restored, cut), std::runtime_error);
 }
 
 

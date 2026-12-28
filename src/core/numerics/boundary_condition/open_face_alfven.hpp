@@ -69,6 +69,8 @@ struct AlfvenReference
     std::array<double, 3> U;
     std::array<double, 3> B;
 
+    void values(auto& archive) { archive(U, B); } //!< for the restarts (flat_memory.hpp)
+
     AlfvenReference& operator+=(AlfvenReference const& other)
     {
         for (std::size_t component = 0; component < 3; ++component)

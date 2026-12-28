@@ -4,6 +4,7 @@
 
 #include "amr/messengers/hybrid_messenger_info.hpp"
 #include "amr/physical_models/external_field_manager.hpp"
+#include "amr/physical_models/open_face_restart.hpp"
 #include "amr/physical_models/physical_model.hpp"
 #include "amr/resources_manager/resources_manager.hpp"
 
@@ -16,6 +17,7 @@
 
 #include "mpi/mpi_utils.hpp"
 
+#include <memory>
 #include <optional>
 #include <random>
 #include <string>
@@ -121,6 +123,8 @@ public:
                 .populations    = boundaryPopulations_(state.ions),
                 .priorityPolicy = boundary_manager_type::PriorityPolicy::InflowThenDirection,
             });
+        openFaceRestart_ = std::make_unique<OpenFaceRestart<boundary_manager_type>>(
+            boundaryManager, boundaryPopulations_(state.ions));
     }
 
     void initializeExternalField(level_t& level, double time) override
@@ -195,6 +199,8 @@ private:
         }
         return populations;
     }
+
+    std::unique_ptr<OpenFaceRestart<boundary_manager_type>> openFaceRestart_;
 };
 
 
