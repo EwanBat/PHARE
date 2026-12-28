@@ -20,8 +20,8 @@ from tests.simulator import SimulatorTest
 
 ph.NO_GUI()
 
-reflective_box = {
-    f"{direction}{side}": {"type": "reflective"}
+outflow_box = {
+    f"{direction}{side}": {"type": "outflow"}
     for direction in "xy"
     for side in ("lower", "upper")
 }
@@ -191,7 +191,7 @@ class SplitEqualsTotalTest(HybridExternalFieldTest):
             dl=(dl, dl),
             time_step=0.001,
             time_step_nbr=2,
-            domain_boundaries=reflective_box,
+            domain_boundaries=outflow_box,
             refinement_boxes={"L0": {"B0": [(24, 24), (35, 35)]}},
             **case,
         )
@@ -272,7 +272,7 @@ class DipoleTest(HybridExternalFieldTest):
             cells=(40, 40),
             dl=(0.4, 0.4),
             time_step=0.001,
-            domain_boundaries=reflective_box,
+            domain_boundaries=outflow_box,
             refinement_boxes={"L0": {"B0": [(10, 10), (29, 29)]}},
             external_field=partial(
                 ph.DipoleExternalField,
@@ -458,7 +458,7 @@ class IonOrbitTest(HybridExternalFieldTest):
             dumped_steps=tuple(steps_per_dump * np.arange(nbr_dumps + 1)),
             em_quantities=(),
             particles=("tracers",),
-            domain_boundaries=reflective_box,
+            domain_boundaries=outflow_box,
             external_field=partial(
                 ph.DipoleExternalField,
                 position=(x_dipole, y_equator),

@@ -15,8 +15,8 @@ r = radius of the dipole, and without dissipation B1 grows there from the noise 
 (t = 0.52, the same with half the time step; a smooth core of the same strength is stable). This
 is a limit of the Hall term on a field that varies over one cell, which this test does not cover.
 
-B1 is measured on the refined level only, and up to t = 2: the corners of a box of reflecting walls
-slowly empty, with or without an external field, and B grows there.
+B1 is measured on the refined level only, and up to t = 2: the ions leave through the outflow
+faces, so the box slowly empties from its edges, with or without an external field.
 """
 
 import numpy as np
@@ -50,7 +50,7 @@ def run(ppc, seed):
         hyper_resistivity=0.002,
         refinement_boxes={"L0": {"B0": [(12, 12), (27, 27)]}},
         domain_boundaries={
-            f"{direction}{side}": {"type": "reflective"}
+            f"{direction}{side}": {"type": "outflow"}
             for direction in "xy"
             for side in ("lower", "upper")
         },

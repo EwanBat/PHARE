@@ -25,8 +25,8 @@ time_step = 0.001
 
 slope = 0.01  # B0 is not periodic but the box is: small enough not to drive the plasma
 
-reflective_box = {
-    f"{direction}{side}": {"type": "reflective"}
+outflow_box = {
+    f"{direction}{side}": {"type": "outflow"}
     for direction in "xy"
     for side in ("lower", "upper")
 }
@@ -250,7 +250,7 @@ class ExternalFieldTest(SimulatorTest):
                 moment=(0.0, 1.0),
                 radius=0.0,
             ),
-            domain_boundaries=reflective_box,
+            domain_boundaries=outflow_box,
             refinement_boxes={"L0": {"B0": [(10, 10), (29, 29)]}},
             smallest_patch_size=10,
             largest_patch_size=20,
@@ -287,7 +287,7 @@ class ExternalFieldTest(SimulatorTest):
                 moment=moment,
                 radius=radius,
             ),
-            domain_boundaries=reflective_box,
+            domain_boundaries=outflow_box,
             refinement_boxes={"L0": {"B0": [(10, 10), (29, 29)]}},
             smallest_patch_size=10,
             largest_patch_size=20,

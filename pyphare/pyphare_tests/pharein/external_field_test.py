@@ -502,9 +502,9 @@ class TestSimulationExternalField(SimulationResetting):
 @ddt
 class TestHybridExternalField(SimulationResetting):
     @staticmethod
-    def reflective(directions):
+    def outflow(directions):
         return {
-            f"{direction}{side}": {"type": "reflective"}
+            f"{direction}{side}": {"type": "outflow"}
             for direction in directions
             for side in ("lower", "upper")
         }
@@ -518,7 +518,7 @@ class TestHybridExternalField(SimulationResetting):
     @data("", "x", "y")
     def test_a_dipole_in_a_periodic_direction_is_refused(self, closed):
         sim = declare_simulation(
-            2, "HybridModel", domain_boundaries=self.reflective(closed)
+            2, "HybridModel", domain_boundaries=self.outflow(closed)
         )
         with self.assertRaisesRegex(ValueError, "not periodic"):
             DipoleExternalField(**_dipole)
@@ -526,7 +526,7 @@ class TestHybridExternalField(SimulationResetting):
 
     def test_a_dipole_in_a_closed_box_is_accepted(self):
         sim = declare_simulation(
-            2, "HybridModel", domain_boundaries=self.reflective("xy")
+            2, "HybridModel", domain_boundaries=self.outflow("xy")
         )
         dipole = DipoleExternalField(**_dipole)
         self.assertIs(sim.external_field, dipole)
@@ -587,7 +587,7 @@ class TestHybridExternalField(SimulationResetting):
             "velocity": (5.0, 0.0, 0.0),
             "populations": {"protons": {"density": 1.0, "vth": (0.1,) * 3}},
         }
-        faces = {**self.reflective("xy"), "xlower": wind, "yupper": wind}
+        faces = {**self.outflow("xy"), "xlower": wind, "yupper": wind}
         sim = declare_simulation(2, "HybridModel", domain_boundaries=faces)
         B0 = DipoleExternalField(**_dipole).field
 
