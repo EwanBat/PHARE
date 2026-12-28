@@ -138,9 +138,10 @@ namespace open_face_alfven_detail
  * of those of the face cells that touch it. Nothing at a node with no reference yet.
  *
  * The patch must touch the face. A node two patches share gets the same value from both: the
- * moments there are border-summed, B is the same, and each patch writes it once. A node that also
- * lies on another non-periodic face of the domain (an edge or a corner of the box) is skipped: at
- * an edge the two normals disagree on what is tangential.
+ * moments there are border-summed, B is the same, and each patch writes it once. A node on an
+ * edge or a corner of the box takes its share of the correction of each face: half on an edge, a
+ * third at a corner. Skipping it (until 2026-12-28) leaves a jump between it and its neighbours,
+ * which grows on the edge of two open faces, mostly on a refined level (seen in 3D).
  *
  * @param B the field the ions were moved with, its ghosts filled: along the normal, the face
  * node reads the last cell and its mirror.
@@ -157,9 +158,7 @@ void holdIncomingAlfvenWaveOnFaceNodes(OpenFaceState<GridLayoutT::dimension> con
     auto const level     = layout.levelNumber();
     auto const centering = GridLayoutT::centering(HybridQuantity::Scalar::rho);
     for_each_point(faceNodesOf(layout.AMRBox(), location), [&](auto const& point) {
-        auto const node = point.toArray();
-        if (state.liesOnAnotherPhysicalFace(level, node))
-            return;
+        auto const node      = point.toArray();
         auto const reference = alfvenReferenceAtNode(state, level, node);
         if (!reference)
             return;
@@ -167,8 +166,10 @@ void holdIncomingAlfvenWaveOnFaceNodes(OpenFaceState<GridLayoutT::dimension> con
         auto const plasma = plasmaAt<GridLayoutT>(B, ionMoments, local);
         auto const heldChargeFlux
             = chargeFluxHoldingTheAlfvenReference(plasma, *reference, side, normal);
+        double const share = 1. / (1. + state.otherPhysicalFacesAt(level, node));
         for (std::size_t component = 0; component < 3; ++component)
-            ionMoments.chargeFlux[component](local) = heldChargeFlux[component];
+            ionMoments.chargeFlux[component](local)
+                += share * (heldChargeFlux[component] - plasma.chargeFlux[component]);
     });
 }
 
