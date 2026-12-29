@@ -215,27 +215,19 @@ class OpenBoundary(Boundary):
         max_amplitude   0 < a_max < 1 (default 0.2): clamp of |a| (the formula is linear, and
                         a >= 1 would give a negative ghost density)
 
-    Optional damping layer (see normalize_damping_layer). The layer and the two keys above
-    are taken by hybrid open faces only: a run without a hybrid model refuses them, and in a
-    mixed hybrid/MHD run the MHD levels ignore them. Inflow and reflective
-    faces refuse the keys."""
+    The two keys are taken by hybrid open faces only: a run without a hybrid model refuses
+    them, and in a mixed hybrid/MHD run the MHD levels ignore them. No damping layer: it
+    diffuses a current sheet that crosses the face (the outflow face takes one)."""
 
     type = "open"
-    damping_layer: object = None
     max_amplitude: object = 0.2
     reference_inside: object = 8
     location: InitVar[str] = None
     ndim: InitVar[int] = None
 
-    _HYBRID_ONLY_KEYS = (
-        "damping_layer",
-        "max_amplitude",
-        "reference_inside",
-    )
+    _HYBRID_ONLY_KEYS = ("max_amplitude", "reference_inside")
 
     def __post_init__(self, location, ndim):
-        if self.damping_layer is not None:
-            self.damping_layer = normalize_damping_layer(location, self.damping_layer)
         self._check_the_ghost_state_options(f"open boundary '{location}'")
 
     def _check_the_ghost_state_options(self, where):
@@ -258,7 +250,6 @@ class OpenBoundary(Boundary):
         ]
 
     def populate_dict(self, dp, bc_path, ndim):
-        # the damping layer goes to Ohm's law (initialize/hybrid.py), not to the face
         super().populate_dict(dp, bc_path, ndim)
         dp.add_double(f"{bc_path}/max_amplitude", self.max_amplitude)
         dp.add_int(f"{bc_path}/reference_inside", self.reference_inside)

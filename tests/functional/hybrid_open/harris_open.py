@@ -122,8 +122,6 @@ def parse():
     parser.add_argument("--vin", type=float, default=0.2, help="driven inflow speed (code units)")
     parser.add_argument("--ramp", type=float, default=20.0, help="ramp time of the drive; 0 = a step")
     add_reference_inside_argument(parser)
-    parser.add_argument("--layer-nu", type=float, default=0.0,
-                        help="nu_max of 10-cell damping layers at the x faces (default none: see layer_line)")
     parser.add_argument("--background", type=float, default=0.25, help="lobe density n_b")
     parser.add_argument("--lobe-beta", type=float, default=0.2)
     parser.add_argument("--sheet", type=float, default=1.0,
@@ -263,10 +261,7 @@ def boundaries(args, sheet):
         return entry
 
     def open_face():
-        entry = {"type": "open", **reference_options(args)}
-        if args.layer_nu > 0:
-            entry["damping_layer"] = {"thickness": 10, "nu_max": args.layer_nu}
-        return entry
+        return {"type": "open", **reference_options(args)}
 
     # the x faces are open, so pyphare lists them as Hall-free faces (boundary.hall_free_faces); the driven
     # y faces impose E (fixed_E) and are not listed
@@ -363,17 +358,6 @@ def fine_face_sheet_density(hier, args):
         if values:
             out[name] = float(np.mean(values))
     return out
-
-
-def layer_line(args):
-    """Why there is no damping layer by default (run 2, 2026-12-11): where a current sheet crosses the face, a
-    hyper-resistive layer diffuses the sheet itself, nu k^4 ~ nu / L^4 per unit time, and drains it at the face."""
-    if args.layer_nu <= 0:
-        return ("damping layer: none. A layer must not sit where a current sheet crosses the face: its hyper-"
-                "resistivity diffuses the sheet (nu k^4, k ~ 1 / L) and drains it at the face (run 2 crashed at t 24)")
-    rate = args.layer_nu / args.sheet**4
-    return (f"damping layer nu_max {args.layer_nu:g}: on the sheet nu / L^4 = {rate:.2g} per unit time, "
-            f"{rate * args.final_time:.1f} e-folds over the run: it diffuses the sheet where it crosses the face")
 
 
 def setup(args, sheet, out):
@@ -738,7 +722,6 @@ def analyse(args, sheet, out):
         f"= {sheet.drive / sheet.lobe_alfven:+.2f} B0 V_A,b; {x_faces_line(args)}; ramp {args.ramp:g}",
         f"influx expected once ramped: {2 * args.background * args.vin * analysed_cells(args)[0] * args.dx:.2f} per unit time",
         resolution_line(args),
-        layer_line(args),
         refinement_line(args),
         "",
         "     t | E_z(X)/E_drv  x_X  B_up  V_A,up | E_z mean on faces: x-lo  x-up  y-lo  y-up | V_x out: x-lo  x-up  max"

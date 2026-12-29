@@ -121,7 +121,6 @@ def parse():
     parser.add_argument("--warm", action="store_true", help="the plasma of the wind matrix: vth 0.3, T_e 0.1")
     parser.add_argument("--max-amplitude", type=float, default=None, help="open face key max_amplitude")
     add_reference_inside_argument(parser)
-    parser.add_argument("--layer-nu", type=float, default=0.0, help="nu_max of 10-cell damping layers (open faces)")
     parser.add_argument("--seed", type=int, default=12334)
     parser.add_argument("--ppc", type=int, default=DEFAULT_PPC)
     parser.add_argument("--cells", type=int, default=200, help="cells along x")
@@ -198,8 +197,6 @@ def face(args, pulse):
     entry = {"type": "open", **reference_options(args)}
     if args.max_amplitude is not None:
         entry["max_amplitude"] = args.max_amplitude
-    if args.layer_nu > 0:
-        entry["damping_layer"] = {"thickness": 10, "nu_max": args.layer_nu}
     return entry
 
 
