@@ -1,5 +1,6 @@
 from ..boundary import (
-    SuperMagnetofastHybridInflowBoundary,
+    OpenBoundary,
+    PrescribedHybridFaceBoundary,
     _add_face_quantity,
     _add_face_vector,
     damping_layers,
@@ -36,7 +37,8 @@ def populateDict(sim):
 
 def _populate_external_field_at_inflow_faces(dp, sim):
     """The external field B0 as functions of the position, for the inflow faces: their B is the
-    evolved part of the wind's field, and their E = -V x B takes the total one."""
+    evolved part of the wind's field, and their E = -V x B takes the total one. A hybrid open
+    face is refused: its state reads the evolved field, without B0."""
     if sim.external_field is None or sim.domain_boundaries is None:
         return
 
@@ -46,7 +48,12 @@ def _populate_external_field_at_inflow_faces(dp, sim):
 
     B0 = [B0_component(i) for i in range(3)]
     for location, boundary in sim.domain_boundaries.items():
-        if isinstance(boundary, SuperMagnetofastHybridInflowBoundary):
+        if isinstance(boundary, OpenBoundary):
+            raise ValueError(
+                f"Error: the hybrid open face at '{location}' does not take an external field "
+                "yet, use 'outflow' (for a wind that leaves faster than its fast speed)"
+            )
+        if isinstance(boundary, PrescribedHybridFaceBoundary):
             path = f"simulation/grid/domain_boundaries/{location}"
             _add_face_vector(dp, path, "external_B", B0, sim.ndim)
 

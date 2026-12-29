@@ -604,6 +604,29 @@ class TestHybridExternalField(SimulationResetting):
             external_B = dp.written[f"{path}/yupper/external_B/{c}"]
             np.testing.assert_array_equal(np.asarray(external_B(x, y, t)), B0(x, y)[i])
 
+    def test_a_prescribed_face_takes_the_external_field(self):
+        face = {
+            "type": "prescribed-hybrid-face",
+            "fixed_E": True,
+            "B": (0.0, 0.0, 0.0),
+            "velocity": (0.5, 0.0, 0.0),
+            "populations": {"protons": {"density": 1.0, "vth": (0.1,) * 3}},
+        }
+        faces = {**self.outflow("xy"), "xlower": face}
+        sim = declare_simulation(2, "HybridModel", domain_boundaries=faces)
+        DipoleExternalField(**_dipole)
+        dp = RecordingPopulator()
+        _populate_external_field_at_inflow_faces(dp, sim)
+        path = "simulation/grid/domain_boundaries/xlower/external_B"
+        self.assertEqual(sorted(dp.written), [f"{path}/{c}" for c in "xyz"])
+
+    def test_a_hybrid_open_face_is_refused(self):
+        faces = {**self.outflow("xy"), "xupper": {"type": "open"}}
+        sim = declare_simulation(2, "HybridModel", domain_boundaries=faces)
+        DipoleExternalField(**_dipole)
+        with self.assertRaisesRegex(ValueError, "open face at 'xupper'"):
+            _populate_external_field_at_inflow_faces(RecordingPopulator(), sim)
+
     def test_the_model_field_is_the_evolved_one(self):
         """bx = 1 by default is for a run without external field."""
         for declared, expected in ((False, 1.0), (True, 0.0)):
