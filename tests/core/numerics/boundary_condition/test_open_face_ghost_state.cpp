@@ -912,13 +912,21 @@ TEST(OpenFaceTable, AUniformPlasmaGivesTheUniformStateUpToAndBeyondBothKindsOfEn
 
 TEST(OpenFaceTable, AStatePeakedAlongTheFaceIsNotFlattened)
 {
-    // n = 3 in one cell, 1 in the others, the inside alike: no wave, each cell's ghost is its own
-    // fit. Smoothing the fit along the face, or a cell taking the mean of two nodes, would lower
-    // the peak: a sheet a few cells thick crossing the face would be drained by its ghost
+    // n = 3 in one cell, 1 in the others, the inside alike, in balance (a current sheet): no wave,
+    // each cell's ghost is its own fit. Smoothing the fit along the face, or a cell taking the mean
+    // of two nodes, would lower the peak: a sheet a few cells thick crossing the face would be
+    // drained by its ghost
+    auto const inBalance = [](auto records) {
+        for (auto& record : records)
+            if (std::isfinite(record.Pe)) // n + Bt2 / 2 = 4, n the density of the cell
+                record.B = {0., std::sqrt(2. * (4. - daughton::toMoments(record.sums[0]).n)), 0.};
+        return records;
+    };
     auto const fittedAlongAPeriodicFace
         = [](int const j) { return (j % 8 + 8) % 8 == 0 ? 3. : 1.; };
     OpenFaceState<2> periodic{options(), BoundaryLocation::XLower};
-    periodic.rebuild(recordsFor(0, 7, fittedAlongAPeriodicFace), oneMass, alongY(0, 7, true), 0.);
+    periodic.rebuild(inBalance(recordsFor(0, 7, fittedAlongAPeriodicFace)), oneMass,
+                     alongY(0, 7, true), 0.);
     for (int j = -2; j <= 9; ++j)
         EXPECT_NEAR(fittedAlongAPeriodicFace(j), periodic.cellGhost(0, {0, j}, 0).n, tolerance)
             << "cell " << j;
@@ -926,7 +934,8 @@ TEST(OpenFaceTable, AStatePeakedAlongTheFaceIsNotFlattened)
     // not periodic: beyond an end, the end cell
     auto const fittedAlongAPhysicalFace = [](int const j) { return j == 4 ? 3. : 1.; };
     OpenFaceState<2> physical{options(), BoundaryLocation::XLower};
-    physical.rebuild(recordsFor(0, 7, fittedAlongAPhysicalFace), oneMass, alongY(0, 7, false), 0.);
+    physical.rebuild(inBalance(recordsFor(0, 7, fittedAlongAPhysicalFace)), oneMass,
+                     alongY(0, 7, false), 0.);
     for (int j = -2; j <= 9; ++j)
         EXPECT_NEAR(fittedAlongAPhysicalFace(std::clamp(j, 0, 7)),
                     physical.cellGhost(0, {0, j}, 0).n, tolerance)
@@ -985,6 +994,48 @@ TEST(OpenFaceTable, TheAmplitudeIsSmoothedAlongTheFaceWrappingOrRepeatingTheEndC
         return j == 1 ? 0.25 * loudA : 0.;
     };
     expectSmoothedAmplitudes(physical, besideAPhysicalEnd, 7);
+}
+
+
+TEST(OpenFaceTable, AStructureFarOutOfBalanceIsCorrectedTowardsTheRestOfTheFace)
+{
+    // n = 9 in cell 3 (a plasmoid), 1 in the others, the inside alike: Pi = 11 against 3, the
+    // median. Beyond the threshold: 8 - 0.5 * 3 = 6.5, with rho cf^2 = 30. Then the smoothing
+    OpenFaceState<2> table{options(0.9), BoundaryLocation::XLower};
+    table.rebuild(recordsFor(0, 7, [](int const j) { return j == 3 ? 9. : 1.; }), oneMass,
+                  alongY(0, 7, false), 0.);
+    double const a = -openFaceWaveGain * openFaceBalanceGain * 6.5 / 30.;
+    for (int j = 0; j <= 7; ++j)
+        EXPECT_NEAR(j == 3             ? a / 2
+                    : j == 2 or j == 4 ? a / 4
+                                       : 0.,
+                    table.amplitudeOfCell({0, j}), tolerance)
+            << "cell " << j;
+}
+
+
+TEST(OpenFaceTable, AGapBelowTheThresholdIsLeftToTheWaves)
+{
+    // Pi = 4.4 in cell 3 against 3: 1.4, less than 0.5 * 3
+    OpenFaceState<2> table{options(), BoundaryLocation::XLower};
+    table.rebuild(recordsFor(0, 7, [](int const j) { return j == 3 ? 2.4 : 1.; }), oneMass,
+                  alongY(0, 7, false), 0.);
+    for (int j = 0; j <= 7; ++j)
+        EXPECT_NEAR(0., table.amplitudeOfCell({0, j}), tolerance) << "cell " << j;
+}
+
+
+TEST(OpenFaceTable, TheNormalFieldTakesItsPartOfTheBalance)
+{
+    // Pi = 3 in every cell, but Bn^2 / 2 = 2 in cell 3: its balance is 3 - 2 = 1. Beyond the
+    // threshold: 2 - 1.5 = 0.5, with rho cf^2 = 6
+    auto records                  = recordsFor(0, 7, [](int) { return 1.; });
+    faceRecordOf(records, 3).B[0] = 2.;
+    OpenFaceState<2> table{options(), BoundaryLocation::XLower};
+    table.rebuild(records, oneMass, alongY(0, 7, false), 0.);
+    double const a = -openFaceWaveGain * openFaceBalanceGain * 0.5 / 6.;
+    EXPECT_NEAR(a / 2, table.amplitudeOfCell({0, 3}), tolerance);
+    EXPECT_NEAR(0., table.amplitudeOfCell({0, 6}), tolerance);
 }
 
 

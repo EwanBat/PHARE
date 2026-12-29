@@ -371,7 +371,8 @@ TEST_F(OpenFaceFit2D, aUniformDriftingPlasmaGivesItsMomentsAtEveryFaceCell)
 
 TEST_F(OpenFaceFit2D, aDensityPeakAlongTheFaceIsFittedAsItIs)
 {
-    // row 3 three times denser (a sheet one cell thick crossing the face, and the inside band):
+    // row 3 three times denser (a sheet one cell thick crossing the face, and the inside band), B_z
+    // weaker there (total pressure uniform):
     // each face cell's fitted density is the mean of its own band, and its ghost's that times
     // 1 + a, the small wave of the noise. The fit through the order-1 hat and the mean of two
     // nodes lowered such a peak at each exchange
@@ -381,6 +382,11 @@ TEST_F(OpenFaceFit2D, aDensityPeakAlongTheFaceIsFittedAsItIs)
                         velocity, vth, ppc, 6, fnv1a64("protons"), 0);
     Patch patch{domain};
     setUniformFields(patch);
+    double const extraPressure = 2. * mass * density * vth[0] * vth[0];
+    setByAMRIndex(patch.B[2], patch.layout, [&](std::array<int, 2> const& cell) {
+        return cell[1] == peakRow ? uniformB[2]
+                                  : std::sqrt(uniformB[2] * uniformB[2] + 2. * extraPressure);
+    });
 
     for (auto const location : {BoundaryLocation::XLower, BoundaryLocation::XUpper})
     {
