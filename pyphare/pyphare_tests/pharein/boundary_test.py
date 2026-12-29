@@ -1247,17 +1247,9 @@ class TestOpenFaceGhostState(unittest.TestCase):
         )
         self.assertIsInstance(dp.values["bc/reference_inside"], int)
 
-    def test_the_damping_layer_is_still_taken(self):
-        bc = self._resolve(
-            max_amplitude=0.1,
-            damping_layer={"thickness": 10, "nu_max": 0.1},
-        )
-        self.assertEqual(
-            {"thickness": 10, "eta_max": 0.0, "nu_max": 0.1}, bc.damping_layer
-        )
-        dp = _Recorder()
-        bc.populate_dict(dp, "bc", 2)  # the layer goes to Ohm's law, not to the face
-        self.assertFalse(any("damping" in path for path in dp.values))
+    def test_an_open_face_takes_no_damping_layer(self):
+        with self.assertRaisesRegex(Exception, "damping_layer"):
+            self._resolve(damping_layer={"thickness": 10, "nu_max": 0.1})
 
     def test_hybrid_only_keys_refused_without_a_hybrid_model(self):
         for keys in (

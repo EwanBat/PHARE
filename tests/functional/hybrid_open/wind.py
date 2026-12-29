@@ -83,8 +83,6 @@ def parse(argv=None):
     parser.add_argument("--lower", default="inflow", choices=("inflow",) + FACE_KINDS)
     parser.add_argument("--max-amplitude", type=float, default=None, help="open face key max_amplitude")
     add_reference_inside_argument(parser)
-    parser.add_argument("--layer-nu", type=float, default=0.0,
-                        help="nu_max of a 10-cell damping layer at an open x-upper face (0: none)")
     parser.add_argument("--seed", type=int, default=12334)
     parser.add_argument("--ppc", type=int, default=200)
     parser.add_argument("--cells", type=int, default=200, help="cells along x")
@@ -166,12 +164,7 @@ def face(kind, args, wind):
 def boundaries(args, wind):
     if args.upper == "periodic":
         return {}
-    upper = face(args.upper, args, wind)
-    if args.layer_nu > 0:
-        if args.upper != "open":
-            raise ValueError("--layer-nu: only an open face takes a damping layer")
-        upper["damping_layer"] = {"thickness": 10, "nu_max": args.layer_nu}
-    return {"xlower": face(args.lower, args, wind), "xupper": upper}
+    return {"xlower": face(args.lower, args, wind), "xupper": face(args.upper, args, wind)}
 
 
 def timestamps_of(args):
