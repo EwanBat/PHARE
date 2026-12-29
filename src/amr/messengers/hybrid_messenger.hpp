@@ -2,6 +2,7 @@
 #define PHARE_HYBRID_MESSENGER_HPP
 
 
+#include "core/models/external_field_state.hpp"
 #include "core/def.hpp"
 #include <core/logger.hpp>
 
@@ -382,11 +383,13 @@ namespace amr
          * starts at @p time (see HybridHybridMessengerStrategy::updateOpenFaceStates): once
          * for all the levels of @p hierarchy, whose particle conditions read it. MPI collective.
          */
-        void updateOpenFaceStates(IonsT& ions, VecFieldT& B,
+        void updateOpenFaceStates(IonsT& ions, VecFieldT& B1,
+                                  core::ExternalFieldState<VecFieldT>& externalField,
                                   typename VecFieldT::field_type& electronPressure,
                                   hierarchy_t const& hierarchy, double const time, double const dt)
         {
-            strat_->updateOpenFaceStates(ions, B, electronPressure, hierarchy, time, dt);
+            strat_->updateOpenFaceStates(ions, B1, externalField, electronPressure, hierarchy, time,
+                                         dt);
         }
 
 

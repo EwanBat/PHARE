@@ -259,6 +259,48 @@ class SplitEqualsTotalTest(HybridExternalFieldTest):
         )
         self.assert_same_state(state, expected, atol=1e-10)
 
+    @data(0.0, 0.02)  # the two pushes: without and with the ion friction
+    def test_open_faces_in_a_uniform_field(self, resistivity):
+        """An open face reads the total field, not B1: its pressure, its waves. B0 is uniform,
+        so the ghosts of the split and of the plain runs are the same and every node is
+        compared. A refined level touches both faces."""
+        dl, nbr_cells = 0.4, 40
+        k = 2 * np.pi / (dl * nbr_cells)
+
+        def wave(amplitude, phase):  # of y alone for Bx, of x alone for By: div B = 0
+            return lambda s: amplitude * np.cos(k * s + phase)
+
+        bx, by, bz = wave(0.1, 0.0), wave(0.1, 0.5), wave(0.1, 1.0)
+        evolved = [lambda x, y: bx(y), lambda x, y: by(x), lambda x, y: bz(x + y)]
+        external = [
+            lambda x, y: 0.8 + 0.0 * x,
+            lambda x, y: -0.5 + 0.0 * x,
+            lambda x, y: 0.6 + 0.0 * x,
+        ]
+        deck = dict(
+            populations={"protons": population(1.0, bulk=(0.3, 0.0, 0.0))},
+            cells=(nbr_cells, nbr_cells),
+            dl=(dl, dl),
+            time_step=0.002,
+            time_step_nbr=50,
+            domain_boundaries={f"x{side}": {"type": "open"} for side in ("lower", "upper")},
+            refinement_boxes={"L0": {"B0": [(0, 12), (nbr_cells - 1, 27)]}},
+            resistivity=resistivity,
+            hyper_resistivity=1e-3,
+        )
+        expected = self.last_state("open_total", b=total_of(evolved, external), **deck)
+        state = self.last_state(
+            "open_split",
+            b=evolved,
+            external_field=partial(
+                ph.UserDefinedExternalField,
+                a0y=lambda x, y: 0.6 * x,
+                a0z=lambda x, y: 0.8 * y + 0.5 * x,
+            ),
+            **deck,
+        )
+        self.assert_same_state(state, expected, atol=1e-10)
+
 
 @ddt
 class DipoleTest(HybridExternalFieldTest):

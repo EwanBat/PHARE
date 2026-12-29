@@ -4,6 +4,7 @@
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
 #include "amr/messengers/messenger_info.hpp"
+#include "core/models/external_field_state.hpp"
 #include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
 
 #include <SAMRAI/hier/PatchLevel.h>
@@ -139,11 +140,13 @@ namespace amr
                                          level_t& level, double const fillTime)
             = 0;
 
-        // fit the table of the open faces from the ions, B and the electron pressure, for the
+        // fit the table of the open faces from the ions, the total magnetic field (the evolved B1
+        // plus the external one) and the electron pressure, for the
         // coarse step of duration dt that starts at time (once, for every level of the hierarchy)
-        virtual void updateOpenFaceStates(IonsT& ions, VecFieldT& B, FieldT& electronPressure,
-                                          hierarchy_t const& hierarchy, double const time,
-                                          double const dt)
+        virtual void updateOpenFaceStates(IonsT& ions, VecFieldT& B1,
+                                          core::ExternalFieldState<VecFieldT>& externalField,
+                                          FieldT& electronPressure, hierarchy_t const& hierarchy,
+                                          double const time, double const dt)
             = 0;
 
         // hold the incoming Alfvén wave on the nodes of the open faces, once the ion moments are

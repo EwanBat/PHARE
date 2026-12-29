@@ -620,13 +620,6 @@ class TestHybridExternalField(SimulationResetting):
         path = "simulation/grid/domain_boundaries/xlower/external_B"
         self.assertEqual(sorted(dp.written), [f"{path}/{c}" for c in "xyz"])
 
-    def test_a_hybrid_open_face_is_refused(self):
-        faces = {**self.outflow("xy"), "xupper": {"type": "open"}}
-        sim = declare_simulation(2, "HybridModel", domain_boundaries=faces)
-        DipoleExternalField(**_dipole)
-        with self.assertRaisesRegex(ValueError, "open face at 'xupper'"):
-            _populate_external_field_at_inflow_faces(RecordingPopulator(), sim)
-
     def test_the_model_field_is_the_evolved_one(self):
         """bx = 1 by default is for a run without external field."""
         for declared, expected in ((False, 1.0), (True, 0.0)):

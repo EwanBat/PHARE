@@ -1,6 +1,7 @@
 #ifndef PHARE_MHD_HYBRID_MESSENGER_STRATEGY_HPP
 #define PHARE_MHD_HYBRID_MESSENGER_STRATEGY_HPP
 
+#include "core/models/external_field_state.hpp"
 #include "amr/messengers/hybrid_messenger_info.hpp"
 #include "amr/messengers/hybrid_messenger_strategy.hpp"
 #include "amr/messengers/mhd_messenger_info.hpp"
@@ -138,7 +139,8 @@ namespace amr
         {
         }
 
-        void updateOpenFaceStates(IonsT& /*ions*/, VecFieldT& /*B*/,
+        void updateOpenFaceStates(IonsT& /*ions*/, VecFieldT& /*B1*/,
+                                  core::ExternalFieldState<VecFieldT>& /*externalField*/,
                                   typename VecFieldT::field_type& /*electronPressure*/,
                                   hierarchy_t const& /*hierarchy*/, double const /*time*/,
                                   double const /*dt*/) override

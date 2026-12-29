@@ -5,6 +5,8 @@
 #include "core/logger.hpp"
 #include "phare_mpi.hpp" // IWYU pragma: keep
 #include "core/data/ndarray/ndarray_vector.hpp"
+#include "core/models/external_field_state.hpp"
+#include "core/models/total_magnetic_field.hpp"
 #include "core/models/quantities/hybrid_quantities.hpp"
 #include "core/numerics/interpolator/interpolator.hpp"
 #include "core/numerics/moments/moments.hpp"
@@ -485,19 +487,22 @@ namespace amr
          * during their sub-steps.
          *
          * Each rank records the band cells of its level-0 patches (each population's sums over
-         * the domain particles of the cell, and B and P_e of a face cell: open_face_fit.hpp), with
-         * the particles of the finest level where a finer one covers the face; every rank gathers
-         * every rank's records, and each face's state rebuilds its table from them (band sums per
-         * face cell, the history of the inside band over @p dt, smoothed wave, ghost state).
+         * the domain particles of the cell, and the total B (@p B1 plus the external field) and P_e
+         * of a face cell: open_face_fit.hpp), with the particles of the finest level where a finer
+         * one covers the face; every rank gathers every rank's records, and each face's state
+         * rebuilds its table from them (band sums per face cell, the history of the inside band
+         * over @p dt, smoothed wave, ghost state).
          *
          * MPI collective: every rank calls it at the same moments.
          */
-        void updateOpenFaceStates(IonsT& ions, VecFieldT& B, FieldT& electronPressure,
-                                  hierarchy_t const& hierarchy, double const /*time*/,
-                                  double const dt) override
+        void updateOpenFaceStates(IonsT& ions, VecFieldT& B1,
+                                  core::ExternalFieldState<VecFieldT>& externalField,
+                                  FieldT& electronPressure, hierarchy_t const& hierarchy,
+                                  double const /*time*/, double const dt) override
         {
             PHARE_LOG_SCOPE(1, "HybridHybridMessengerStrategy::updateOpenFaceStates");
-            fitOpenFaceTables_(ions, B, electronPressure, ElectronPressure::computed,
+            fitOpenFaceTables_(ions, B1, externalField, electronPressure,
+                               ElectronPressure::computed,
                                *hierarchy.getPatchLevel(rootLevelNumber), dt, &hierarchy);
         }
 
@@ -506,8 +511,8 @@ namespace amr
          * @brief On every patch of @p level and every open face it touches, the ion charge flux
          * of the face nodes with the incoming Alfvén wave held at the face table's references
          * (core::holdIncomingAlfvenWaveOnFaceNodes, open_face_alfven.hpp says why). Call it once
-         * the ion moments are complete (border sums done), with @p B the field the ions were moved
-         * with. Local to each patch: a node patches share gets the same value from each.
+         * the ion moments are complete (border sums done), with @p B the total field the ions were
+         * moved with. Local to each patch: a node patches share gets the same value from each.
          * The charge flux on the E nodes is averaged again from the held one, so call this before
          * fillIonMomentGhosts, which fills its ghosts.
          */
@@ -1129,12 +1134,15 @@ namespace amr
         {
             constexpr double firstFit = 0.; // the clock of the inside histories does not move
             auto& state               = model.state;
-            fitOpenFaceTables_(state.ions, state.electromag.B, state.electrons.pressure(),
-                               ElectronPressure::notComputedYet, level, firstFit);
+            fitOpenFaceTables_(state.ions, state.electromag.B, model.externalFieldManager.state(),
+                               state.electrons.pressure(), ElectronPressure::notComputedYet, level,
+                               firstFit);
         }
 
-        void fitOpenFaceTables_(IonsT& ions, VecFieldT& B, FieldT& electronPressure,
-                                ElectronPressure const pressure, level_t& level, double const dt,
+        void fitOpenFaceTables_(IonsT& ions, VecFieldT& B1,
+                                core::ExternalFieldState<VecFieldT>& externalField,
+                                FieldT& electronPressure, ElectronPressure const pressure,
+                                level_t& level, double const dt,
                                 hierarchy_t const* const hierarchy = nullptr)
         {
             // one fit per coarse step, on level 0; every rank takes the same branch (the
@@ -1145,7 +1153,7 @@ namespace amr
             throwIfPopulationOrderDiffers_(ions);
 
             auto localRecords = localBandCellRecords_(
-                ions, B, electronPressure, pressure, level,
+                ions, B1, externalField, electronPressure, pressure, level,
                 hierarchy ? boxesOfTheNextLevel_(*hierarchy, rootLevelNumber) : Boxes_{});
             if (hierarchy)
                 for (int fine = rootLevelNumber + 1; fine < hierarchy->getNumberOfLevels(); ++fine)
@@ -1253,7 +1261,9 @@ namespace amr
 
         //! per face (indexOf_), the records of the band cells of this rank's level-0 patches, with
         //! no particles in the cells under @p finerBoxes
-        FaceRecords_ localBandCellRecords_(IonsT& ions, VecFieldT& B, FieldT& electronPressure,
+        FaceRecords_ localBandCellRecords_(IonsT& ions, VecFieldT& B1,
+                                           core::ExternalFieldState<VecFieldT>& externalField,
+                                           FieldT& electronPressure,
                                            ElectronPressure const pressure, level_t& level,
                                            Boxes_ const& finerBoxes) const
         {
@@ -1264,7 +1274,9 @@ namespace amr
             auto const openFaces   = openFaceLocations_();
             for (auto& patch : level)
             {
-                auto dataOnPatch = resourcesManager_->setOnPatch(*patch, ions, B, electronPressure);
+                auto dataOnPatch = resourcesManager_->setOnPatch(*patch, ions, B1, externalField,
+                                                                 electronPressure);
+                core::TotalMagneticField const B{externalField, B1};
                 auto const layout      = layoutFromPatch<GridLayoutT>(*patch);
                 auto const populations = domainParticlesOnSetPatch_(ions);
                 for (auto const location : openFaces)
@@ -1273,7 +1285,7 @@ namespace amr
                         location, domainCells, layout.AMRBox(),
                         core::insideBandLayers(openFaceStateAt_(location)->options())};
                     auto bandRecords
-                        = core::bandCellRecords(band, populations, B, Pe, layout, finerBoxes);
+                        = core::bandCellRecords(band, populations, *B, Pe, layout, finerBoxes);
                     std::ranges::move(bandRecords, std::back_inserter(records[indexOf_(location)]));
                 }
             }
