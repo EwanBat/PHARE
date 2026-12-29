@@ -219,7 +219,7 @@ public:
     void operator()(Field const& n, VecField const& Ve, VecField const& pressureTerm,
                     VecField const& B, VecField const& J, VecField& Enew)
     {
-        run_(n, Ve, pressureTerm, B, J, static_cast<VecField const*>(nullptr), Enew);
+        (*this)(n, Ve, pressureTerm, B, J, static_cast<VecField const*>(nullptr), Enew);
     }
 
     // same, with the differential drift term D = eta Q of the ion populations (IonDrift in
@@ -227,16 +227,6 @@ public:
     template<typename VecField, typename Field>
     void operator()(Field const& n, VecField const& Ve, VecField const& pressureTerm,
                     VecField const& B, VecField const& J, VecField const* Q, VecField& Enew)
-    {
-        run_(n, Ve, pressureTerm, B, J, Q, Enew);
-    }
-
-private:
-    GridLayout layout_;
-
-    template<typename VecField, typename Field>
-    void run_(Field const& n, VecField const& Ve, VecField const& pressureTerm, VecField const& B,
-              VecField const& J, VecField const* Q, VecField& Enew)
     {
         for (auto const c : {Component::X, Component::Y, Component::Z})
             if (layout_.centering(pressureTerm(c)) != layout_.centering(Enew(c)))
@@ -255,6 +245,9 @@ private:
                     n, Ve, pressureTerm, B, J, Q, Enew);
             });
     }
+
+private:
+    GridLayout layout_;
 
     template<bool withResistivity, bool withHyperResistivity, bool withLayers, bool withDrift,
              typename VecField, typename Field>

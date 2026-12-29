@@ -21,6 +21,7 @@ a dict[location] -> Boundary stored as Simulation.domain_boundaries.
 import inspect
 import math
 import numbers
+import warnings
 from abc import ABC
 from dataclasses import MISSING, InitVar, dataclass, fields
 from inspect import signature
@@ -211,8 +212,6 @@ def _as_function_of_space_and_time(location, key, fn, ndim):
     The user function takes the coordinates, f(x[, y[, z]]), or the coordinates and the time,
     f(x[, y[, z]], t). The returned function gives one float per point: a user function that
     returns a number gives that number at every point."""
-    import numpy as np
-
     nbr_arguments = _nbr_arguments_to_give(location, key, fn)
     if nbr_arguments not in (ndim, ndim + 1):
         raise ValueError(
@@ -323,7 +322,7 @@ def _normalize_inflow_velocity(
 def particle_ghost_width(interp_order):
     """Cells of the particle ghost layer (GridLayout::ghostWidthForParticles): 1 at order 1,
     2 at orders 2 and 3. It is the thickness of the stock beyond a hybrid inflow face."""
-    return interp_order // 2 + 1 if interp_order % 2 == 0 else (interp_order + 1) // 2
+    return interp_order // 2 + 1
 
 
 def warn_if_particles_cross_the_ghost_layer(
@@ -347,8 +346,6 @@ def warn_if_particles_cross_the_ghost_layer(
     Returns True if it warned. Meant for any face that draws or keeps particles beyond it
     (hybrid inflow, open).
     """
-    import warnings
-
     distance = (abs(normal_speed) + nbr_vth * normal_vth) * time_step
     layer = particle_ghost_width(interp_order) * dl
     if distance <= layer:
@@ -370,8 +367,6 @@ def check_ghost_layer_crossing(boundaries, time_step, cells, dl, interp_order):
     face.
     A velocity or a thermal velocity given as a function is taken where it is largest on the
     face at t = 0. Nothing to check without a fixed time step (adaptive time stepping)."""
-    import numpy as np
-
     if time_step is None:
         return
     for location, bc in boundaries.items():
@@ -418,8 +413,8 @@ class SuperMagnetofastInflowBoundary(Boundary):
         super().populate_dict(dp, bc_path, ndim)
         dp.add_double(f"{bc_path}/density", self.density)
         dp.add_double(f"{bc_path}/pressure", self.pressure)
-        _add_inflow_vector(dp, bc_path, "velocity", self.velocity)
-        _add_inflow_vector(dp, bc_path, "B", self.B)
+        _add_face_vector(dp, bc_path, "velocity", self.velocity, ndim)
+        _add_face_vector(dp, bc_path, "B", self.B, ndim)
 
 
 def check_function_winds_enter(boundaries, cells, dl):
@@ -427,8 +422,6 @@ def check_function_winds_enter(boundaries, cells, dl):
     functions (a number is checked when the face is declared): read at the cell centres of the
     face at t = 0, they must not point out of the box (0 is a thermal source). Later
     times are the user's to keep right. Raises ValueError."""
-    import numpy as np
-
     for location, bc in boundaries.items():
         if not isinstance(bc, SuperMagnetofastHybridInflowBoundary):
             continue
@@ -727,8 +720,6 @@ def check_inflow_normal_b(sim, b_functions, rtol=1e-6):
 
     b_functions: the initial (bx, by, bz) functions of the model. Raises ValueError.
     """
-    import numpy as np
-
     for location, bc in sim.domain_boundaries.items():
         if not isinstance(
             bc, (SuperMagnetofastInflowBoundary, SuperMagnetofastHybridInflowBoundary)
@@ -776,12 +767,6 @@ def check_wind_populations_exist(sim, model_populations):
                 )
 
 
-def _add_inflow_vector(dp, bc_path, key, vec):
-    """Serialise a prescribed inflow 3-vector, one double per component."""
-    for axis, c in zip("xyz", list(vec), strict=True):
-        dp.add_double(f"{bc_path}/{key}/{axis}", c)
-
-
 def _add_face_quantity(dp, path, quantity, ndim):
     """Serialise a quantity of a hybrid prescribed face: a number as a double, a function as a
     function of the coordinates and the time (C++: FaceProfile)."""
@@ -800,8 +785,6 @@ def _add_face_vector(dp, bc_path, key, vec, ndim):
 def _face_cell_centres(location, cells, dl):
     """The coordinates of the cell centres of the face at 'location', one flat array per
     direction (the normal one holds the position of the face)."""
-    import numpy as np
-
     normal = _BOUNDARY_NORMAL_INDEX[location[0]]
     face_position = 0.0 if location[1:] == "lower" else cells[normal] * dl[normal]
     axes = [
@@ -816,8 +799,6 @@ def _face_cell_centres(location, cells, dl):
 def _values_at(quantity, coordinates, time):
     """The values of a face quantity (a number or a function of the coordinates and the time) at
     'coordinates', at 'time'."""
-    import numpy as np
-
     if callable(quantity):
         return quantity(*coordinates, time)
     return np.full(coordinates[0].shape, float(quantity))
@@ -893,15 +874,15 @@ def mask_layers(sim):
     for location, bc, layer in _layers(sim.domain_boundaries, "mask_layer"):
         _check_layer_fits(location, "mask layer", layer["thickness"], sim.cells)
         winds = {
-            name: {"density": pop["density"], "velocity": tuple(pop["velocity"])}
+            name: {"density": pop["density"], "velocity": pop["velocity"]}
             for name, pop in bc.populations.items()
         }
         layers.append(
             {
                 **_layer_geometry(sim, location, layer),
                 "strength": layer["strength"],
-                "B0": tuple(bc.B),
-                "winds": winds if layer.get("ions", False) else {},
+                "B0": bc.B,
+                "winds": winds if layer["ions"] else {},
             }
         )
     return layers
@@ -916,7 +897,7 @@ def check_mask_layers_vs_refinement(
     from the layer's inner edge, on every level. A refined level that reaches a layer must hold
     it whole along the normal, from the face to the inner edge (elsewhere along the face it may
     stop anywhere): otherwise its potential would start at its own end, and its B_n would drift
-    from the coarser level. The run checks it at every step; this refuses the boxes up front.
+    from the coarser level. The run checks it when a level is made; this refuses the boxes up front.
 
     - refinement boxes: each level, at its own resolution, row by row along the layer: a row
       covered on part of the layer only is refused (several boxes may cover a row together).
@@ -993,8 +974,6 @@ def warn_if_damping_layer_unstable(
     Not checked on finer levels: each halves dx and divides dt by 4, so η keeps its number and the
     one of ν is 4 times larger (the same in hyper_mode "spatial", which divides ν by 4 per level).
     Returns True if it warned."""
-    import warnings
-
     if time_step is None:
         return False
     k2 = sum(4.0 / d**2 for d in dl)
@@ -1033,8 +1012,6 @@ def warn_inflow_faces_meet_with_different_populations(boundaries):
     """Warn when two hybrid inflow faces that share a corner do not send the same populations: one
     of them rules the corner, so a population that enters by the other one only is not drawn
     there, and its density is too low at the corner nodes. Returns True if it warned."""
-    import warnings
-
     inflows = {
         location: set(bc.populations)
         for location, bc in (boundaries or {}).items()
@@ -1067,8 +1044,6 @@ def warn_hybrid_outflow_faces_need_super_fast_wind(boundaries, model_options):
     the drop moving in at 0.63 (sound speed 0.58); hot plasma behind a M3 shock leaving at 0.82 of
     its fast speed: n -19 to -23 % near the face. A damping layer does not cure it (it acts on
     the fields, the particles are missing). Returns True if it warned."""
-    import warnings
-
     if "HybridModel" not in model_options:
         return False
     locations = [

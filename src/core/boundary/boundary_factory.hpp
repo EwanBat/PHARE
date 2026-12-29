@@ -118,16 +118,10 @@ private:
     static void register_none_conditions_(boundary_ptr_type& boundary,
                                           _model_menu_type const& quantities)
     {
-        for (auto const quantity : quantities.scalars)
-            boundary->template registerFieldCondition<FieldBoundaryConditionType::None>(quantity);
+        register_scalars_none_(boundary, quantities);
         for (auto const quantity : quantities.vectors)
             boundary->template registerFieldCondition<FieldBoundaryConditionType::None>(quantity);
-        if constexpr (!std::is_void_v<ParticleArrayT>)
-        {
-            for (auto const& pop : quantities.populations)
-                boundary->template registerParticleCondition<ParticleBoundaryConditionType::None>(
-                    pop.name);
-        }
+        register_particles_<ParticleBoundaryConditionType::None>(boundary, quantities);
     }
 
     /** @brief Register boundary conditions to make a reflective boundary */
@@ -374,7 +368,7 @@ private:
 
             auto const Vq
                 = windChargeVelocity<dimension>(data["populations"], quantities.populations);
-            auto const B = face_B_(data);
+            auto const B = faceProfiles<dimension>(data, "B");
 
             register_scalars_none_(boundary, quantities);
             for (auto const quantity : quantities.vectors)
@@ -400,12 +394,6 @@ private:
             }
             register_hybrid_inflow_particles_(boundary, data["populations"], quantities);
         }
-    }
-
-    //! the "B" of a hybrid inflow face, each component a number or a function (FaceProfile)
-    static std::array<FaceProfile<dimension>, 3> face_B_(initializer::PHAREDict const& data)
-    {
-        return faceProfiles<dimension>(data, "B");
     }
 
     /** @brief A typo in a wind population name would silently give no wind: refuse it, naming
