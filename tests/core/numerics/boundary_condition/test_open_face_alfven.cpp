@@ -417,6 +417,22 @@ TEST(OpenFaceAlfvenOnPatch, TheFaceNodesHoldTheWaveAndTheInsideNodesAreUntouched
 }
 
 
+TEST(OpenFaceAlfvenOnPatch, TheNodesOneBeyondThePatchAreHeldInsideTheDomainOnly)
+{
+    // Ohm's law reads them: they must agree with the neighbour patch, which holds them as its own
+    double const dBy = 0.01;
+    AlfvenPatch2D inside{1., dBy};
+    inside.holdTheWaveOf(*tableOf(-2, 10, -2, 1.)); // the face goes on beyond the patch
+    AlfvenPatch2D whole{1., dBy};
+    whole.holdTheWaveOf(*tableOf(0, AlfvenPatch2D::nY - 1, 0, 1.)); // the face ends with it
+    for (int const y : {-1, AlfvenPatch2D::nY + 1})
+    {
+        EXPECT_NEAR(dBy, inside.chargeFluxAt(1, {0, y}), tolerance) << "node " << y;
+        EXPECT_EQ(0., whole.chargeFluxAt(1, {0, y})) << "node " << y;
+    }
+}
+
+
 TEST(OpenFaceAlfvenOnPatch, ANodeWithoutAReferenceIsUntouched)
 {
     // references from the level-0 cell 4: the node 4 has one (cells 3 and 4), the node 3 not

@@ -667,6 +667,19 @@ public:
     }
 
 
+    //! true if the level-@p level node @p faceNode is past an end of the face, outside the domain
+    NO_DISCARD bool isBeyondAnEnd(int const level, Point const& faceNode) const
+    {
+        int const nodesPerLevel0Cell = 1 << level;
+        return std::ranges::any_of(tangents_(), [&](std::size_t const tangent) {
+            return !extent_.periodic[tangent]
+                   and (faceNode[tangent] < extent_.lowerCell[tangent] * nodesPerLevel0Cell
+                        or faceNode[tangent]
+                               > (extent_.upperCell[tangent] + 1) * nodesPerLevel0Cell);
+        });
+    }
+
+
 private:
     //! one level-0 face cell: the reference of its incoming Alfvén wave, and its ghost state
     struct FaceCellState

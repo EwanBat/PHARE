@@ -143,6 +143,10 @@ namespace open_face_alfven_detail
  * third at a corner. Skipping it (until 2026-12-28) leaves a jump between it and its neighbours,
  * which grows on the edge of two open faces, mostly on a refined level (seen in 3D).
  *
+ * On level 0 the nodes one beyond the patch along the face are held too, inside the domain: Ohm's
+ * law reads the charge flux there (#1577), and no copy from the neighbour follows. On a refined
+ * level the messenger refills these ghosts (fillIonMomentGhosts).
+ *
  * @param B the field the ions were moved with, its ghosts filled: along the normal, the face
  * node reads the last cell and its mirror.
  */
@@ -157,8 +161,20 @@ void holdIncomingAlfvenWaveOnFaceNodes(OpenFaceState<GridLayoutT::dimension> con
     auto const normal    = state.normal();
     auto const level     = layout.levelNumber();
     auto const centering = GridLayoutT::centering(HybridQuantity::Scalar::rho);
-    for_each_point(faceNodesOf(layout.AMRBox(), location), [&](auto const& point) {
-        auto const node      = point.toArray();
+
+    auto nodes = faceNodesOf(layout.AMRBox(), location);
+    if (level == 0)
+        for (std::size_t direction = 0; direction < GridLayoutT::dimension; ++direction)
+            if (direction != normal)
+            {
+                nodes.lower[direction] -= 1;
+                nodes.upper[direction] += 1;
+            }
+
+    for_each_point(nodes, [&](auto const& point) {
+        auto const node = point.toArray();
+        if (state.isBeyondAnEnd(level, node))
+            return;
         auto const reference = alfvenReferenceAtNode(state, level, node);
         if (!reference)
             return;
