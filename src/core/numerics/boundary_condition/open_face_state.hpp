@@ -453,6 +453,8 @@ public:
      *   when the plasma now at the face was there (faceCellWave,
      *   insideReferenceDelay, from extent.cellSizeAlongNormal); a = 0 where P_e is not known
      *   (NaN) at the face or in that band;
+     * - a corrected where the cell is far out of balance with the rest of the face, a plasmoid that
+     *   leaves (waveTowardsBalance);
      * - the references of the incoming Alfvén wave (open_face_alfven.hpp): the bulk velocity of
      *   the fit of the inside band and its B, as it was then; none where they are not known;
      * - a smoothed along each tangent in turn, (1/4, 1/2, 1/4) over the cells, wrapping along a
@@ -487,7 +489,8 @@ public:
             completeInsideBandMeansOf_(sorted, tableExtent, insideBandLayers(options_)),
             populationMasses, insideBandDistance);
 
-        auto fitted  = fittedCells_(measured, populationMasses, insideBandDistance);
+        auto fitted = fittedCells_(measured, populationMasses, insideBandDistance);
+        correctTowardsBalance_(measured, fitted);
         auto const a = smoothedAlongTheFace_(amplitudesOf_(measured, fitted), tableExtent);
         table_       = tableOf_(measured, std::move(fitted), a);
         extent_      = tableExtent;
@@ -1041,6 +1044,36 @@ private:
     static bool hasAWave_(MeasuredCell const& band, FaceCellWave const& wave)
     {
         return electronPressureKnown_(band) and wave.cf > 0.;
+    }
+
+    //! waveTowardsBalance on the cells that have a wave and a known B, against the median of their
+    //! stress Pi + Bn^2 / 2 (the upper one of the two middle values of an even number)
+    void correctTowardsBalance_(Measured const& measured, FittedCells& fitted) const
+    {
+        auto const Bn2Of
+            = [&](MeasuredCell const& band) { return band.B[normal_] * band.B[normal_]; };
+        auto const isCompared = [&](MeasuredCell const& band, FittedCell const& fit) {
+            return hasAWave_(band, fit.wave) and magneticFieldKnown_(band);
+        };
+
+        std::vector<double> stresses;
+        for (auto const& [faceCell, fit] : fitted)
+        {
+            auto const& band = measured.at(faceCell);
+            if (auto const state = normalStateOf(inputOf_(fit.fits, band));
+                state and isCompared(band, fit))
+                stresses.push_back(state->Pi + Bn2Of(band) / 2);
+        }
+        if (stresses.empty())
+            return;
+        auto const middle = stresses.begin() + static_cast<std::ptrdiff_t>(stresses.size() / 2);
+        std::ranges::nth_element(stresses, middle);
+        double const faceStress = *middle;
+
+        for (auto& [faceCell, fit] : fitted)
+            if (auto const& band = measured.at(faceCell); isCompared(band, fit))
+                fit.wave = waveTowardsBalance(fit.wave, inputOf_(fit.fits, band), Bn2Of(band),
+                                              faceStress, options_);
     }
 
     static Amplitudes amplitudesOf_(Measured const& measured, FittedCells const& fitted)

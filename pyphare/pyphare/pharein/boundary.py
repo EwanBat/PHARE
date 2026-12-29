@@ -215,6 +215,10 @@ class OpenBoundary(Boundary):
         max_amplitude   0 < a_max < 1 (default 0.2): clamp of |a| (the formula is linear, and
                         a >= 1 would give a negative ghost density)
 
+    What sticks far out of the pressure balance along the face (a plasmoid) is not continued
+    outside as it is: its ghost is pulled towards the plasma around it (waveTowardsBalance in
+    open_face_ghost_state.hpp).
+
     The two keys are taken by hybrid open faces only: a run without a hybrid model refuses
     them, and in a mixed hybrid/MHD run the MHD levels ignore them. No damping layer: it
     diffuses a current sheet that crosses the face (the outflow face takes one)."""

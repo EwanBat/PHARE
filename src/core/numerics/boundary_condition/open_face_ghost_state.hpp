@@ -42,6 +42,17 @@ inline constexpr double openFaceDensityMin = 1e-6;
 //! of amplitude u_inc / cf comes in, the amplitude of the inverted reflection it cancels
 inline constexpr double openFaceWaveGain = 0.5;
 
+//! what ends outside (a plasmoid) must not be continued: where the normal stress of a face cell is
+//! out of balance with the rest of the face by more than this share of the stress of the face, the
+//! part beyond it is corrected (waveTowardsBalance). Below, it may be a wave on its way out, which
+//! the correction would send back
+inline constexpr double openFaceBalanceThreshold = 0.5;
+
+//! the strength of that correction: 1 aims at the balance, 2 makes up for the part the threshold
+//! leaves out (tuned on a plasmoid of |B| 2.2, speed 0.5 in a plasma of density 1: it leaves, where
+//! without the correction it stops 4 ion lengths before the face and the run crashes)
+inline constexpr double openFaceBalanceGain = 2.;
+
 
 struct OpenFaceOptions
 {
@@ -564,6 +575,41 @@ inline FaceCellWave faceCellWave(FaceCellInput const& input, NormalState const& 
     if (!W)
         return withoutWave(*wave);
     return clampedWave(unclampedAmplitude(*wave, *W), *wave, options);
+}
+
+
+/**
+ * @brief The wave @p own of a face cell, corrected where the cell sticks out of the face.
+ *
+ * Its ghost continues the plasma of the cell. For a structure that ends outside (a plasmoid), this
+ * puts its own pressure in front of it: nothing holds the tension of its field lines, which pulls
+ * it back. The plasma around it tells the stress to expect there:
+ *
+ *     Pi_balance = S - Bn^2 / 2,  S = median along the face of (Pi + Bn^2 / 2)
+ *     gap        = Pi_balance - Pi, less openFaceBalanceThreshold S (0 below it)
+ *     a         += openFaceBalanceGain k gap / (rho cf^2) max(0, 1 - Mn^2), within +-a_max
+ *
+ * 0 for a current sheet in balance (Pi + Bn^2 / 2 uniform) and for a wave that reaches the whole
+ * face at once (the median moves with it).
+ *
+ * @param Bn2 square of the normal magnetic field at the face cell
+ * @param faceStress S
+ */
+inline FaceCellWave waveTowardsBalance(FaceCellWave const& own, FaceCellInput const& input,
+                                       double const Bn2, double const faceStress,
+                                       OpenFaceOptions const& options)
+{
+    auto const wave = open_face_detail::incomingWave(input);
+    auto const cell = normalStateOf(input);
+    if (!wave or !cell)
+        return own;
+    double const gap        = faceStress - Bn2 / 2 - cell->Pi;
+    double const wide       = std::max(0., std::abs(gap) - openFaceBalanceThreshold * faceStress);
+    double const correction = openFaceWaveGain * openFaceBalanceGain * std::copysign(wide, gap)
+                              / wave->rhoCf2 * wave->inflowShare;
+    if (!std::isfinite(correction))
+        return own;
+    return open_face_detail::clampedWave(own.a + correction, *wave, options);
 }
 
 
