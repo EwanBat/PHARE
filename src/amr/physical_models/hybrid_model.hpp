@@ -17,8 +17,10 @@
 
 #include "mpi/mpi_utils.hpp"
 
+#include <optional>
 #include <random>
 #include <string>
+#include <vector>
 
 namespace PHARE::solver
 {
@@ -267,8 +269,7 @@ void HybridModel<GridLayoutT, Electromag, Ions, Electrons, AMR_Types, Grid_t>::f
     transform_(state.ions, hybridInfo.interiorParticles);
     transform_(state.ions, hybridInfo.levelGhostParticlesOld);
     transform_(state.ions, hybridInfo.levelGhostParticlesNew);
-    transform_(state.ions, hybridInfo.patchGhostParticles); // Might add more particle types in the
-                                                            // future, for reflective BC for example
+    transform_(state.ions, hybridInfo.patchGhostParticles);
 
     for (auto const& pop : state.ions)
     {

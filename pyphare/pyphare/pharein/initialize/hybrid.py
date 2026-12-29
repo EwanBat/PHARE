@@ -60,7 +60,7 @@ def _populate_mask_layers(dp, sim):
             dp.add_double(f"{path}/{i}/{key}", layer[key])
         # B0 and the wind: numbers, or functions read at the masked point and time
         _add_face_vector(dp, f"{path}/{i}", "B0", layer["B0"], sim.ndim)
-        winds = layer.get("winds", {})
+        winds = layer["winds"]
         dp.add_size_t(f"{path}/{i}/winds/count", len(winds))
         for j, (name, wind) in enumerate(winds.items()):
             dp.add_string(f"{path}/{i}/winds/{j}/population", name)

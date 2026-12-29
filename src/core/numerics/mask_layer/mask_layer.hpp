@@ -21,6 +21,16 @@
 
 namespace PHARE::core
 {
+//! the wind of one ion population at a masked face (n0, V0), for the ion mask
+template<std::size_t dim>
+struct MaskWind
+{
+    std::string population;
+    FaceProfile<dim> density;
+    std::array<FaceProfile<dim>, 3> velocity;
+};
+
+
 /**
  * @brief A mask layer next to a hybrid inflow face: B = B0 + B1, with B0 the field of the wind
  * (the face's B). After each step, in the layer, the tangential components of B1 are multiplied
@@ -57,16 +67,6 @@ namespace PHARE::core
  * of the largest B_y of the wave in the layer, then it fades with the wave, without growth over
  * 18000 steps. Not measured with waves that never stop.
  */
-//! the wind of one ion population at a masked face (n0, V0), for the ion mask
-template<std::size_t dim>
-struct MaskWind
-{
-    std::string population;
-    FaceProfile<dim> density;
-    std::array<FaceProfile<dim>, 3> velocity;
-};
-
-
 template<std::size_t dim>
 struct MaskLayer
 {
@@ -529,8 +529,6 @@ struct MaskLayers
                     if (j >= 0 and j < nJ)
                         col[j] = acc;
                 }
-                for (int j = 0; j < nJ and box.lower[d] + j < table.k0; ++j)
-                    col[j] = acc; // between the face and k0: the whole layer
             }
             else // inner edge at k0: Phi(j) = sum_{k = k0}^{j - 1}
             {
@@ -541,8 +539,6 @@ struct MaskLayers
                     if (j >= 0 and j < nJ)
                         col[j] = acc;
                 }
-                for (int j = nJ - 1; j >= 0 and box.lower[d] + j > kEnd; --j)
-                    col[j] = acc;
             }
         };
 

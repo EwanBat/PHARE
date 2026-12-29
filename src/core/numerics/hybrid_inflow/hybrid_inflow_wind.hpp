@@ -5,7 +5,6 @@
 #include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
 
 #include "initializer/data_provider.hpp"
-#include "initializer/dict_utils.hpp"
 
 #include <array>
 #include <cstddef>

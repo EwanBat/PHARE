@@ -7,7 +7,6 @@
 #include "core/numerics/boundary_condition/particle_boundary_condition.hpp"
 #include "core/numerics/interpolator/interpolator.hpp"
 #include "core/numerics/moments/moments.hpp"
-#include "core/utilities/box/box_spans.hpp"
 #include "core/utilities/random.hpp"
 #include "core/def.hpp"
 
