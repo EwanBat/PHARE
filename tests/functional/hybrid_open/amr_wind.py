@@ -16,7 +16,8 @@ touching x-upper (pyphare accepts it since A10). Nothing should happen, on eithe
 
 F1 (needs --ref <the --refine none run of the same face>):
     level 0 of the refined run against the unrefined run, every node (late means, in sigma)
-    level 1 against the unrefined run interpolated to the fine nodes, up to the fine face node
+    level 1 against the same rows of the unrefined run, interpolated to the fine nodes, up to the fine face node
+    sigma: the spread in time and the spread from place to place in the unrefined run (slow noise: place_noise)
     fine and coarse face flux n V_x against the coarse influx: a measured bias, gated against the unrefined run's
     2 dx at the fine face (last 6 fine values) and the fine face node along y (the coarse-fine corners, A6)
 (B_n) with B_x != 0, on every run, also without --ref:
@@ -73,6 +74,7 @@ TRANSVERSE = ("By", "Bz", "Vy", "Vz")  # B_t and V_t of an x face
 FACE_OHM = ("Ey", "Ez")  # what Ohm puts on the face node
 FACE_FLUX = ("Fy", "Fz")  # the tangential ion charge flux rule 4 writes (dumped when B_x != 0)
 FACE_COLUMN_OFFSETS = (0, 4, 6, 8, 10, 12)  # fine cells inside the fine face: 0 is the face, the others its noise
+ROUNDING = 1e-12  # B is of order 1
 DRIFT_BAND = {0: 10, 1: 20}  # values before the face, per level: 10 coarse cells, the same length on level 1
 DRIFT_LIMIT = 0.02  # worst |band mean| of B_t - B_t,wind and V_t: the 1D winds reached 5-8 % without the Alfven
 #                     rule and <= 1.1 % with it (a1); provisional
@@ -374,27 +376,55 @@ def z_score(difference, sigma):
         return np.where(sigma > 0, difference / sigma, np.where(difference == 0, 0.0, np.inf))
 
 
-def check_level0(checks, mine, theirs, late):
+def unrefined_late_maps(args, times):
+    """Late mean of the unrefined run on level 0, {name: [x, y]}, each y once (periodic)."""
+    from pyphare.pharesee.run import Run
+
+    run, cells = Run(str(args.ref)), tuple(args.cells)
+    sums = {}
+    for t in times:
+        velocity, B, E = run.GetVi(t), run.GetB(t, all_primal=False), run.GetE(t, all_primal=False)
+        maps = {"n": level0_nodes(run.GetNi(t), "value", cells), "Ey": level0_map(E, "Ey", cells)}
+        maps.update({"V" + c: level0_nodes(velocity, c, cells) for c in "xyz"})
+        maps.update({name: level0_map(B, name, cells) for name in ("By", "Bz")})
+        for name, values in maps.items():
+            sums[name] = sums.get(name, 0.0) + values[:, : cells[1]]
+    return {name: total / len(times) for name, total in sums.items()}
+
+
+def place_noise(late_map, rows):
+    """Noise of a late mean over `rows` rows, slow part included: its spread over every place of the unrefined run.
+    The wind is uniform, so places differ by noise only; the spread in time misses what outlives the late window."""
+    return np.std([np.roll(late_map, -shift, axis=1)[:, :rows].mean(axis=1) for shift in range(late_map.shape[1])])
+
+
+def check_level0(checks, mine, theirs, late, maps):
     checks.say("F1 level 0 against the unrefined run, late means in sigma  [worst inside | last 5 nodes ... face]")
     for name in ("n", "Vx", "Bz", "Ey"):
         a, sa = late_mean_sigma(mine[name][late])
         b, sb = late_mean_sigma(theirs[name][late])
-        z = z_score(a - b, np.sqrt(sa**2 + sb**2))
+        noise = place_noise(maps[name], maps[name].shape[1])
+        z = z_score(a - b, np.sqrt(sa**2 + sb**2 + 2 * noise**2 * (sa + sb > 0)))
         checks.gate(f"L0 {name}", bool(np.max(np.abs(z[:-5])) <= 4.5 and np.max(np.abs(z[-5:])) <= 3.0),
                     f"{np.max(np.abs(z[:-5])):.1f} | " + " ".join(f"{v:+.1f}" for v in z[-5:]))
 
 
-def check_level1(checks, fine, coarse, late, dx):
-    checks.say("F1 level 1 against the unrefined run interpolated to the fine nodes  [worst | last 5 fine ... face]")
+def check_level1(checks, fine, coarse, late, args, maps):
+    checks.say("F1 level 1 against the unrefined run on the same rows, interpolated to the fine nodes  "
+               "[worst | last 5 fine ... face]")
+    dx = args.dx
+    (_, y0), (_, y1) = level1_box(args)
     dx_fine = dx / RATIO
     for name in ("n", "Vx", "Bz", "Ey"):
         dual = name in ("Bz", "Ex")
         x_fine = (fine[name + "_index"] + (0.5 if dual else 0.0)) * dx_fine
         x_coarse = (np.arange(coarse[name].shape[1]) + (0.5 if dual else 0.0)) * dx
         a, sa = late_mean_sigma(fine[name][late])
-        b, sb = late_mean_sigma(coarse[name][late])
+        _, sb = late_mean_sigma(coarse[name][late])
+        b = maps[name][:, y0 : y1 + 1].mean(axis=1)
         b, sb = np.interp(x_fine, x_coarse, b), np.interp(x_fine, x_coarse, sb)
-        z = z_score(a - b, np.sqrt(sa**2 + sb**2))
+        noise = place_noise(maps[name], y1 + 1 - y0)
+        z = z_score(a - b, np.sqrt(sa**2 + sb**2 + 2 * noise**2))
         checks.gate(f"L1 {name}", bool(np.max(np.abs(z[:-5])) <= 4.5 and np.max(np.abs(z[-5:])) <= 3.0),
                     f"{np.max(np.abs(z[:-5])):.1f} | " + " ".join(f"{v:+.1f}" for v in z[-5:]))
 
@@ -431,13 +461,14 @@ def late_window(other, late, mine):
     return other["t"] >= start - 1e-9
 
 
-def check_fine_face(checks, fine, late):
+def check_fine_face(checks, fine, late, maps):
     for name in ("n", "Vx", "Bz"):
         amplitude, in_sigma = odd_even_in_sigma(fine[name][late].mean(axis=0))
         checks.gate(f"L1 {name} 2dx", bool(not np.isfinite(in_sigma) or in_sigma <= 3.0),
                     f"{amplitude:.2e}, {in_sigma:.1f} x interior")
     # the corner node and the next one at each end of the fine face, against the middle of the face
     along_y, sigma = late_mean_sigma(fine["face_n_y"][late])
+    sigma = np.hypot(sigma, place_noise(maps["n"], 1) if maps else 0.0)
     middle = along_y[4:-4].mean()
     near_corners = [0, 1, -2, -1]
     ends = along_y[near_corners]
@@ -493,7 +524,7 @@ def staircase_in_sigma(fine, name, late):
     return pattern(0), pattern(0) / inner if inner > 0 else np.nan
 
 
-def check_along_fine_face(checks, fine, late):
+def check_along_fine_face(checks, fine, late, maps):
     """(B_n) the fine face along y: the 2-fine-cell staircase the per-coarse-cell references could print, and the
     two coarse-fine corners against the middle of the face."""
     checks.say("(B_n) along the fine face (B_t on the last fine cell; V_t, E_t and the charge flux F_t on the "
@@ -506,6 +537,7 @@ def check_along_fine_face(checks, fine, late):
                     f"{amplitude:.2e}, {in_sigma:.1f} x the inner columns")
     for name in TRANSVERSE:
         along_y, sigma = late_mean_sigma(fine[column_key(0, name)][late])
+        sigma = np.hypot(sigma, place_noise(maps[name], 1) if maps else 0.0)
         middle = along_y[4:-4].mean()
         near_corners = [0, 1, -2, -1]
         z = (along_y[near_corners] - middle) / np.maximum(sigma[near_corners], 1e-12)
@@ -524,7 +556,7 @@ def check_coarse_fine_transverse(checks, fine, args, late):
         difference = pairs - under
         mean, sigma = late_mean_sigma(difference[late])
         z = z_score(mean, sigma)
-        checks.gate(f"L1/L0 {name}", bool(np.max(np.abs(z)) <= 4.5),
+        checks.gate(f"L1/L0 {name}", bool(np.max(np.abs(z)) <= 4.5 or np.max(np.abs(difference)) <= ROUNDING),
                     f"{np.max(np.abs(z)):.1f} | " + " ".join(f"{v:+.1f}" for v in z[-5:])
                     + f" sigma; worst |difference| over the run {np.max(np.abs(difference)):.1e}")
 
@@ -538,19 +570,20 @@ def analyse(args, wind, out):
     checks.say(f"[{out.name}]  face {args.face}"
                + (f" reference {args.reference_inside} cells inside" if args.face == "open" else "")
                + f", refine {args.refine}, late = last {args.late_span:g}")
-    reference = None
+    reference = maps = None
     if args.ref:
         reference = dict(np.load(Path(args.ref) / "profiles_l0.npz"))
-        check_level0(checks, level0, reference, late)
+        maps = unrefined_late_maps(args, t[late])
+        check_level0(checks, level0, reference, late, maps)
         if level1 is not None:
-            check_level1(checks, level1, reference, late, args.dx)
+            check_level1(checks, level1, reference, late, args, maps)
     if level1 is not None:
         check_fluxes(checks, level1, level0, late, reference)
-        check_fine_face(checks, level1, late)
+        check_fine_face(checks, level1, late, maps)
     if wind.crosses_the_face():
         check_transverse_drift(checks, wind, level0, level1, late)
         if level1 is not None:
-            check_along_fine_face(checks, level1, late)
+            check_along_fine_face(checks, level1, late, maps)
             check_coarse_fine_transverse(checks, level1, args, late)
     if args.same:
         check_same(checks, data, args.same)
