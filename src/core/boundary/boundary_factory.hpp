@@ -20,7 +20,6 @@
 #include <cmath>
 #include <concepts>
 #include <cstddef>
-#include <limits>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -549,7 +548,8 @@ private:
                         if (fixed.E)
                             boundary->template registerFieldCondition<
                                 FieldBoundaryConditionType::Dirichlet>(
-                                quantity, motionalElectricField(Vq, faceProfiles<dimension>(data, "B")),
+                                quantity,
+                                motionalElectricField(Vq, faceProfiles<dimension>(data, "B")),
                                 DirichletExtrapolation::Constant, ramp);
                         else
                             boundary->template registerFieldCondition<

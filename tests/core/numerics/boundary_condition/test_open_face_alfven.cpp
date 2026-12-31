@@ -375,8 +375,7 @@ struct AlfvenPatch2D
 
     double chargeFluxAt(std::size_t const component, std::array<int, 2> const& node) const
     {
-        auto const centering = GridLayout2D::centering(HybridQuantity::Scalar::rho);
-        return chargeFlux[component](localIndexOf(layout, centering, node));
+        return chargeFlux[component](layout.AMRToLocal(Point{node}));
     }
 };
 

@@ -116,7 +116,7 @@ public:
      *
      * For each box of ghost cells beyond a face, the condition of that face is asked if it acts
      * at @p stage. If not, the box is skipped. So, for example, at the Refill moment only the
-     * inflow faces do something. On a refined level, only the conditions that act there
+     * inflow and open faces do something. On a refined level, only the conditions that act there
      * (actsOnRefinedLevels).
      *
      * @param patch the patch. Nothing happens if it does not touch a physical face.

@@ -228,9 +228,9 @@ struct OpenFaceFit2D : testing::Test
 TEST_F(OpenFaceFit2D, theSumBandHoldsTheThreeCellsNextToTheFace)
 {
     Box<int, 2> const cells{{4, 2}, {11, 9}};
-    EXPECT_EQ((Box<int, 2>{{4, 1}, {6, 10}}), faceSumBand(cells, BoundaryLocation::XLower, 1));
-    EXPECT_EQ((Box<int, 2>{{9, 1}, {11, 10}}), faceSumBand(cells, BoundaryLocation::XUpper, 1));
-    EXPECT_EQ((Box<int, 2>{{3, 7}, {12, 9}}), faceSumBand(cells, BoundaryLocation::YUpper, 1));
+    EXPECT_EQ((Box<int, 2>{{4, 2}, {6, 9}}), faceSumBand(cells, BoundaryLocation::XLower));
+    EXPECT_EQ((Box<int, 2>{{9, 2}, {11, 9}}), faceSumBand(cells, BoundaryLocation::XUpper));
+    EXPECT_EQ((Box<int, 2>{{4, 7}, {11, 9}}), faceSumBand(cells, BoundaryLocation::YUpper));
 }
 
 TEST_F(OpenFaceFit2D, theSumsOfACellCountEachOfItsParticlesOnceWithItsWeight)

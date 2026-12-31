@@ -153,16 +153,15 @@ void holdIncomingAlfvenWaveOnFaceNodes(OpenFaceState<GridLayoutT::dimension> con
                                        IonMomentsOnPatch<FieldT, VecFieldT> const& ionMoments)
 {
     using namespace open_face_alfven_detail;
-    auto const side      = getSide(location);
-    auto const normal    = state.normal();
-    auto const level     = layout.levelNumber();
-    auto const centering = GridLayoutT::centering(HybridQuantity::Scalar::rho);
+    auto const side   = getSide(location);
+    auto const normal = state.normal();
+    auto const level  = layout.levelNumber();
     for_each_point(faceNodesOf(layout.AMRBox(), location), [&](auto const& point) {
         auto const node      = point.toArray();
         auto const reference = alfvenReferenceAtNode(state, level, node);
         if (!reference)
             return;
-        auto const local  = localIndexOf(layout, centering, node);
+        auto const local  = layout.AMRToLocal(point).toArray();
         auto const plasma = plasmaAt<GridLayoutT>(B, ionMoments, local);
         auto const heldChargeFlux
             = chargeFluxHoldingTheAlfvenReference(plasma, *reference, side, normal);

@@ -766,7 +766,7 @@ class SuperMagnetofastHybridInflowBoundary(PrescribedHybridFaceBoundary):
 
     type = "super-magnetofast-hybrid-inflow"
     normal_wind = NormalWind.INWARD_OR_ZERO
-    B: object  # required: both fields read it
+    B: object = field()  # required (field() drops the parent's default): both fields read it
     fixed_B: object = field(default=True, init=False)
     fixed_E: object = field(default=True, init=False)
     # the wind is there from the start: no ramp

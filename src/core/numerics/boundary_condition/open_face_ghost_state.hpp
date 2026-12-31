@@ -9,7 +9,6 @@
 #include <cmath>
 #include <cstddef>
 #include <iterator>
-#include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -35,7 +34,7 @@
  */
 namespace PHARE::core
 {
-//! below this density a population has no state to continue outside (as in the Daughton condition)
+//! below this density a population has no state to continue outside
 inline constexpr double openFaceDensityMin = 1e-6;
 
 //! k, the share of the gap W - w the wave closes: at a free end (W - w = 2 rho cf u_inc) a wave
@@ -631,9 +630,8 @@ inline std::optional<daughton::Moments> populationGhostWith(daughton::Moments co
     auto const drawable = drawableState(fitted);
     if (!drawable)
         return std::nullopt;
-    auto const ghost                = withWave(*drawable, wave, side, normal);
-    bool const drawableAfterTheWave = drawableState(ghost).has_value();
-    if (!drawableAfterTheWave)
+    auto const ghost = withWave(*drawable, wave, side, normal);
+    if (!isPresent(ghost))
         return std::nullopt;
     return ghost;
 }

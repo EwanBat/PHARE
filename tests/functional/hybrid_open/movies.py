@@ -164,7 +164,6 @@ def face_movie(run_dir, wind, title="", cells_shown=30):
     """face.mp4 (or frames in face_frames/) from face_maps.npz: the last `cells_shown` cells of the box in 2D,
     B_z, B_x, n minus the wind, one fixed colour scale per field for the whole movie (a growing pattern
     shows as a growing pattern), and the rms over y versus x at this time with its history at the face."""
-    plt = _pyplot()
     run_dir = Path(run_dir)
     path = run_dir / "face_maps.npz"
     if not path.exists():
@@ -227,7 +226,6 @@ def face_movie(run_dir, wind, title="", cells_shown=30):
 def pulse_movie(run_dir, reference_dir, background, title="", shown=None):
     """pulse.mp4: n - n0 and B_z - B0 (or V_x) along x, the short box above, the long periodic box below with
     the window of the short box marked. `shown`: other panels, as (name, label, background value)."""
-    plt = _pyplot()
     run_dir = Path(run_dir)
     data = _load(run_dir)
     reference = _load(reference_dir) if reference_dir else None

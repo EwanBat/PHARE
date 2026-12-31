@@ -72,7 +72,8 @@ enum class ParticleBoundaryConditionType : int {
  * stock particles that the real push took into a neighbour's cells (see strayBoxes): for inflow,
  * a copy (the neighbour drew the same particle). Outflow keeps no stock: the updater erases the
  * particles that cross the face, and Outflow erases the stock of an adjacent inflow face that the
- * push took in front of it. It also completes the nodes the face cuts.
+ * push took in front of it. It also completes the nodes the face cuts. The open face acts from
+ * StepStart on, with a private reservoir: see ParticleBoundaryConditionOpen.
  *
  * Time and dt given to apply():
  *

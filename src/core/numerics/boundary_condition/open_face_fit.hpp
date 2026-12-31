@@ -14,7 +14,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
 #include <optional>
 #include <vector>
 
@@ -61,26 +60,22 @@
 namespace PHARE::core
 {
 /**
- * @brief The cells next to a face whose particles a fit sums: the @p depth layers next to the
- * face (the band of the fit, unless told deeper), along the whole of @p patchCells and @p overhang
- * cells beyond it along the face. The open faces take it on the domain without overhang; the
- * Daughton faces on a patch, with the ghost overhang (the cells in front of a neighbour: this patch
- * holds the particles in transit there).
+ * @brief The cells next to a face whose particles a fit sums: the @p depth layers of @p cells next
+ * to the face (the band of the fit, unless told deeper).
  */
 template<std::size_t dim>
-NO_DISCARD Box<int, dim> faceSumBand(Box<int, dim> const& patchCells,
-                                     BoundaryLocation const location, int const overhang,
+NO_DISCARD Box<int, dim> faceSumBand(Box<int, dim> const& cells, BoundaryLocation const location,
                                      int const depth = faceSumBandDepth)
 {
     auto const normal      = static_cast<std::size_t>(getDirection(location));
     bool const onLowerFace = getSide(location) == Side::Lower;
     int const deepest      = depth - 1;
 
-    auto band = grow(patchCells, overhang);
-    band.lower[normal]
-        = onLowerFace ? patchCells.lower[normal] : patchCells.upper[normal] - deepest;
-    band.upper[normal]
-        = onLowerFace ? patchCells.lower[normal] + deepest : patchCells.upper[normal];
+    auto band = cells;
+    if (onLowerFace)
+        band.upper[normal] = cells.lower[normal] + deepest;
+    else
+        band.lower[normal] = cells.upper[normal] - deepest;
     return band;
 }
 
@@ -107,8 +102,7 @@ struct OpenFaceBandOnPatch
         , faceNode{outward > 0 ? faceCellLayer + 1 : faceCellLayer}
         , insideBand{insideBandOfTheFace}
         , heldCells{patchCells
-                    * faceSumBand(domainCells, location, noOverhang,
-                                  measuredBandDepth(insideBandOfTheFace))}
+                    * faceSumBand(domainCells, location, measuredBandDepth(insideBandOfTheFace))}
     {
     }
 
@@ -119,8 +113,6 @@ struct OpenFaceBandOnPatch
     std::optional<BandLayers> insideBand; //!< none for a band that is only fitted
     //! the cells of the patch among the layers the face measures (measuredBandDepth)
     std::optional<Box<int, dim>> heldCells;
-
-    NO_DISCARD bool isFaceCell(Point const& cell) const { return cell[normal] == faceCellLayer; }
 
     //! how many cells inside the face @p cell is: 0 for a face cell
     NO_DISCARD int depthOf(Point const& cell) const
@@ -193,30 +185,7 @@ struct OpenFaceBandOnPatch
         faceCells.upper[normal] = faceCellLayer;
         return faceCells;
     }
-
-private:
-    static constexpr int noOverhang = 0; // only domain particles are summed
 };
-
-
-/**
- * @brief Local index, in a field of @p layout with @p centering, of the AMR index @p amrIndex: a
- * primal index k is the node on the lower edge of cell k, a dual index the cell itself.
- */
-template<typename GridLayoutT>
-NO_DISCARD std::array<std::uint32_t, GridLayoutT::dimension>
-localIndexOf(GridLayoutT const& layout,
-             std::array<QtyCentering, GridLayoutT::dimension> const& centering,
-             std::array<int, GridLayoutT::dimension> const& amrIndex)
-{
-    std::array<std::uint32_t, GridLayoutT::dimension> local;
-    for (std::size_t direction = 0; direction < GridLayoutT::dimension; ++direction)
-        local[direction] = static_cast<std::uint32_t>(
-            amrIndex[direction] - layout.AMRBox().lower[direction]
-            + static_cast<int>(layout.physicalStartIndex(centering[direction],
-                                                         static_cast<Direction>(direction))));
-    return local;
-}
 
 
 /**
@@ -297,9 +266,8 @@ namespace open_face_fit_detail
         auto const points         = pointsSpanningFaceCell<dim>(centering, normal, faceCell);
 
         double total = 0.;
-        for_each_point(points, [&](auto const& point) {
-            total += field(localIndexOf(layout, centering, point.toArray()));
-        });
+        for_each_point(points,
+                       [&](auto const& point) { total += field(layout.AMRToLocal(point)); });
         return total / static_cast<double>(points.size());
     }
 

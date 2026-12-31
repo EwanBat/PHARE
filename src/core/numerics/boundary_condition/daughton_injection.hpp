@@ -12,7 +12,7 @@
  * @file
  * The pieces of the Daughton, Scudder & Karimabadi 2006 injection at an open face (Phys. Plasmas
  * 13, 072101, Sec. II.A), as pure functions: no patch, no particle array, no random generator.
- * The condition that uses them (step 3 of the plan) holds the per-node state and the random
+ * The condition that uses them (ParticleBoundaryConditionOpen) holds the state and the random
  * numbers. Ported from the Python sandbox ~/Documents/daughton_sandbox_2d/dsb2d.py, where each
  * piece was tested (runs 1 to 8).
  *
@@ -44,8 +44,8 @@ constexpr std::size_t pairIndex(std::size_t const a, std::size_t const b)
  * @brief The 10 sums of a population at one node: S0 = sum of w, S1_a = sum of w v_a,
  * S2_ab = sum of w v_a v_b (each term times the particle's shape weight at the node).
  *
- * Relaxing and averaging are done on these sums, never on n, U, P: relaxing n, U, T separately
- * cooled the plasma by 9 to 39 % in the sandbox (run 1). The sums are linear in the particles.
+ * Averaging is done on these sums, never on n, U, P: relaxing n, U, T separately cooled the
+ * plasma by 9 to 39 % in the sandbox (run 1). The sums are linear in the particles.
  */
 struct Sums
 {
@@ -72,10 +72,6 @@ struct Sums
             s *= factor;
         return *this;
     }
-
-    friend Sums operator+(Sums lhs, Sums const& rhs) { return lhs += rhs; }
-    friend Sums operator*(double const factor, Sums sums) { return sums *= factor; }
-    friend Sums operator-(Sums lhs, Sums const& rhs) { return lhs += (-1.) * rhs; }
 
     //! add one particle of weight @p w (already times its shape weight) and velocity @p v
     void add(double const w, std::array<double, 3> const& v)

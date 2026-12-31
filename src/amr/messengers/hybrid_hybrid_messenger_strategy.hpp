@@ -480,9 +480,9 @@ namespace amr
          *
          * Each rank records the band cells of its level-0 patches (each population's sums over
          * the domain particles of the cell, and B and P_e of a face cell: open_face_fit.hpp), with
-         * the particles of the finest level where a finer one covers the face; every rank gathers
-         * every rank's records, and each face's state rebuilds its table from them (band sums per
-         * face cell, the history of the inside band over @p dt, smoothed wave, ghost state).
+         * the particles of the finest level where a finer one covers the face; one rank per face
+         * gathers every rank's records, rebuilds the table from them (band sums per face cell, the
+         * history of the inside band over @p dt, smoothed wave, ghost state) and sends it to all.
          *
          * MPI collective: every rank calls it at the same moments.
          */
@@ -506,9 +506,9 @@ namespace amr
         void holdIncomingAlfvenWaves(IonsT& ions, VecFieldT& B, level_t& level) override
         {
             PHARE_LOG_SCOPE(1, "HybridHybridMessengerStrategy::holdIncomingAlfvenWaves");
-            if (!hasOpenFace_())
-                return;
             auto const openFaces = openFaceLocations_();
+            if (openFaces.empty())
+                return;
             for (auto& patch : level)
             {
                 auto dataOnPatch  = resourcesManager_->setOnPatch(*patch, ions, B);
@@ -1057,7 +1057,8 @@ namespace amr
             // one fit per coarse step, on level 0; every rank takes the same branch (the
             // boundaries are built from the same input on every rank)
             bool const isRootLevel = level.getLevelNumber() == rootLevelNumber;
-            if (!isRootLevel or !hasOpenFace_())
+            auto const openFaces   = openFaceLocations_();
+            if (!isRootLevel or openFaces.empty())
                 return;
             throwIfPopulationOrderDiffers_(ions);
 
@@ -1069,7 +1070,7 @@ namespace amr
                     addRefinedBandCellRecords_(localRecords, ions, *hierarchy, fine,
                                                domainCells_(level));
             auto const masses = populationMasses_(ions);
-            for (auto const location : openFaceLocations_())
+            for (auto const location : openFaces)
                 rebuildFaceTable_(location, localRecords[indexOf_(location)], masses,
                                   faceExtent_(level, location), dt);
         }
@@ -1140,6 +1141,14 @@ namespace amr
             return boxes;
         }
 
+        //! those of @p boxes that cover cells of @p patchCells: a cell of the patch is then
+        //! compared with these only, not with the boxes of the whole level
+        static Boxes_ boxesOver_(core::Box<int, dimension> const& patchCells, Boxes_ boxes)
+        {
+            std::erase_if(boxes, [&](auto const& box) { return !(box * patchCells); });
+            return boxes;
+        }
+
         //! per face (indexOf_), what this rank's patches of the finer level @p levelNumber hold of
         //! the band cells of level 0 (core::refinedBandCellRecords)
         void addRefinedBandCellRecords_(FaceRecords_& records, IonsT& ions,
@@ -1155,14 +1164,15 @@ namespace amr
                 auto const populations = domainParticlesOnSetPatch_(ions);
                 auto rootBox           = patch->getBox();
                 rootBox.coarsen(ratio);
+                auto const patchCells     = phare_box_from<dimension>(patch->getBox());
+                auto const finerBoxesHere = boxesOver_(patchCells, finerBoxes);
                 for (auto const location : openFaceLocations_())
                 {
                     core::OpenFaceBandOnPatch<dimension> const band{
                         location, rootDomainCells, phare_box_from<dimension>(rootBox),
                         core::insideBandLayers(openFaceStateAt_(location)->options())};
-                    auto refined = core::refinedBandCellRecords(
-                        band, phare_box_from<dimension>(patch->getBox()), ratio[0], finerBoxes,
-                        populations);
+                    auto refined = core::refinedBandCellRecords(band, patchCells, ratio[0],
+                                                                finerBoxesHere, populations);
                     std::ranges::move(refined, std::back_inserter(records[indexOf_(location)]));
                 }
             }
@@ -1182,15 +1192,16 @@ namespace amr
             for (auto& patch : level)
             {
                 auto dataOnPatch = resourcesManager_->setOnPatch(*patch, ions, B, electronPressure);
-                auto const layout      = layoutFromPatch<GridLayoutT>(*patch);
-                auto const populations = domainParticlesOnSetPatch_(ions);
+                auto const layout         = layoutFromPatch<GridLayoutT>(*patch);
+                auto const populations    = domainParticlesOnSetPatch_(ions);
+                auto const finerBoxesHere = boxesOver_(layout.AMRBox(), finerBoxes);
                 for (auto const location : openFaces)
                 {
                     core::OpenFaceBandOnPatch<dimension> const band{
                         location, domainCells, layout.AMRBox(),
                         core::insideBandLayers(openFaceStateAt_(location)->options())};
                     auto bandRecords
-                        = core::bandCellRecords(band, populations, B, Pe, layout, finerBoxes);
+                        = core::bandCellRecords(band, populations, B, Pe, layout, finerBoxesHere);
                     std::ranges::move(bandRecords, std::back_inserter(records[indexOf_(location)]));
                 }
             }
@@ -1290,7 +1301,6 @@ namespace amr
         }
 
         //! true if a face of the domain is open: it has a ghost state to fit
-        bool hasOpenFace_() const { return !openFaceLocations_().empty(); }
 
         //! does @p patch touch the (non-periodic) physical face at @p location?
         static bool touchesTheFace_(patch_t const& patch, core::BoundaryLocation const location)

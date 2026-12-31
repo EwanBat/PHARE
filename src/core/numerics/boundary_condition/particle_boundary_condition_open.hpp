@@ -75,9 +75,9 @@ namespace PHARE::core
  * deposits of a step are at the same time: the first draws it, the second uses the same particles
  * again.
  *
- * Draws are keyed by (seed, time, tag, population, level, ghost cell), as the Daughton condition's,
- * so they do not depend on the patch layout: one patch along a face gives the same particles as
- * two. Each patch draws only in front of its own cells, so no particle has a twin.
+ * Draws are keyed by (seed, time, tag, population, level, ghost cell), so they do not depend on the
+ * patch layout: one patch along a face gives the same particles as two. Each patch draws only in
+ * front of its own cells, so no particle has a twin.
  *
  * On a refined level (the patch strategy gives the same-level neighbours,
  * ParticleBoundaryData::sameLevelNeighbours) the ghost box can also overhang a coarse-fine edge
