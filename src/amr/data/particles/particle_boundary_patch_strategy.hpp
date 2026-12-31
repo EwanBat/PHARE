@@ -106,6 +106,22 @@ public:
             apply_(patch, stage, time, ownership, inflowPass);
     }
 
+    /**
+     * @brief Fill, beyond each physical face of @p patch, the total ion moments that Ohm's law
+     * reads one node beyond the patch (see IParticleBoundaryCondition::fillOhmMomentGhosts).
+     */
+    template<typename Field, typename VecField>
+    void fillOhmMomentGhosts(SAMRAI::hier::Patch const& patch, Field& chargeDensity,
+                             VecField& chargeFlux)
+    {
+        forEachPhysicalBoundaryBox<dimension>(
+            patch, ghostWidth_, boundaryManager_, [&](boundary_box_type const& boundaryBox) {
+                getCondition_(boundaryBox)
+                    ->fillOhmMomentGhosts(chargeDensity, chargeFlux, boundaryBox.location,
+                                          boundaryBox.box, layoutFromPatch<GridLayoutT>(patch));
+            });
+    }
+
 private:
     void apply_(SAMRAI::hier::Patch const& patch, core::ParticleBoundaryStage const stage,
                 double const time, core::LevelGhostOwnership<dimension> const* const ownership,

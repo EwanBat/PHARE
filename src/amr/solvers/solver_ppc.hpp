@@ -893,9 +893,13 @@ void SolverPPC<HybridModel, AMR_Types>::moveIons_(level_t& level, HybridModel& m
                 levelBoxing.at(amr::to_string(patch->getGlobalId())).nonOwnedBoxes);
     }
 
-    for (auto& patch : rm.enumerate(level, ions))
+    for ([[maybe_unused]] auto& patch : rm.enumerate(level, ions))
         ionUpdater_.updateIons(ions);
 
+    {
+        PHARE_LOG_SCOPE(1, "SolverPPC::moveIons::fillIonMomentGhosts");
+        fromCoarser.fillIonMomentGhosts(ions, level, newTime);
+    }
     // no need to update time, since it has been done before
 }
 
@@ -959,7 +963,7 @@ void SolverPPC<HybridModel, AMR_Types>::moveIonsWithFriction_(level_t& level, Hy
     {
         for (auto& patch : rm.enumerate(level, ions, electromagAvg_, electromagIons_, Javg_))
         {
-            auto const& boxing = levelBoxing.at(amr::to_string(patch->getGlobalId()));
+            auto const& boxing  = levelBoxing.at(amr::to_string(patch->getGlobalId()));
             auto const friction = prepare(boxing.layout);
             friction.yeeField(Javg_, electromagAvg_.E, electromagIons_.E);
             beyondFaces(*patch, friction, frictionTerms_.K); // no K here

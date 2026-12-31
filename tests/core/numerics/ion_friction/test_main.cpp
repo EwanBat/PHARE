@@ -794,18 +794,18 @@ TYPED_TEST(IonFrictionTest, YeeFieldTakesBackWhatOhmAdded)
     auto const ions = this->ions({1., 2., 1.});
     IonDrift::drift(*ions, this->Q);
 
-    auto const Ve           = this->vector("Ve", HybridQuantity::Vector::V);
+    auto const Ge           = this->vector("Ge", HybridQuantity::Vector::J);
     auto const pressureTerm = this->vector("pressureTerm", HybridQuantity::Vector::E);
     auto const B            = this->vector("B", HybridQuantity::Vector::B);
     auto ideal              = this->vector("ideal", HybridQuantity::Vector::E);
     for (auto const c : {Component::X, Component::Y, Component::Z})
     {
-        this->fill(Ve(c), -1., 2., 60 + static_cast<int>(c));
+        this->fill(Ge(c), -1., 2., 60 + static_cast<int>(c));
         this->fill(pressureTerm(c), -1., 2., 70 + static_cast<int>(c));
         this->fill(B(c), -1., 2., 80 + static_cast<int>(c));
     }
     auto const ohm = [&](double const eta, auto& Enew) {
-        Ohm_t{OhmInfo{eta, 0., HyperMode::constant}, this->layout}(ions->ne, Ve, pressureTerm, B,
+        Ohm_t{OhmInfo{eta, 0., HyperMode::constant}, this->layout}(ions->ne, Ge, pressureTerm, B,
                                                                    this->J, &this->Q, Enew);
     };
     ohm(0., ideal);

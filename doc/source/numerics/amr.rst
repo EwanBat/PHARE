@@ -54,7 +54,7 @@ Recursive time integration
 
 The hybrid equations carry whistler waves, whose stable time step scales like
 :math:`\Delta x^2`. A level twice finer therefore uses a time step four times
-smaller, and takes 4 sub-steps for each step of the level below with a fixed time step, the only one in hybrid. With an adaptive step (MHD only) each finer level takes as many equal sub-steps as its own stable step requires (:doc:`/dev/subcycling`).
+smaller, and takes 4 sub-steps for each step of the level below with a fixed time step, the only one in hybrid. MHD without Hall has no whistler: 2 sub-steps are enough. With an adaptive step (MHD only) each finer level takes as many equal sub-steps as its own stable step requires (:doc:`/dev/subcycling`).
 
 Levels are advanced coarsest first, recursively: a level makes one step, then
 every finer level makes its sub-steps to reach the same time, then the levels
@@ -118,9 +118,11 @@ particle data or field data is refined. The specific operation performed also
 depends on the type of field being refined: for instance, the magnetic field
 refinement must preserve the divergence-free character of the field.
 
-In PHARE, a level's finer levels are regridded every 2 steps of that level.
+In PHARE, a level's finer levels can be regridded every 2 steps of that level.
 With fixed refinement boxes the new levels have the same boxes; with tagging
-they follow the tagged cells (see :ref:`tagging-for-refinement`).
+they follow the tagged cells (see :ref:`tagging-for-refinement`), and by
+default (``regrid="auto"``, :doc:`/user_guide/amr_tagging`) a regrid happens
+only when the tags need it.
 
 
 Field refinement
@@ -223,8 +225,9 @@ coarsens:
 * the electric field: each coarse edge gets the average of the 2 fine edges
   along it or, for components that sit on nodes, the value of the fine node on
   top of it;
-* the ion charge density and charge flux, which live on the grid nodes: each
-  coarse node takes the value of the fine node on top of it;
+* the ion charge density and charge flux, which live on the grid nodes: each coarse node takes
+  the value of the fine node on top of it. The ion current Ohm's law reads is then averaged from
+  this flux (:doc:`hybrid_ohm`);
 * the magnetic field is not averaged. The coarse level redoes its Faraday
   update over the coarse step with the fine electric field, averaged in time
   over the fine sub-steps, where the fine level exists (this is called
@@ -342,6 +345,13 @@ of fine particles just outside the level, the
 sets exist, one from the coarse particles at the start of the coarse step and
 one from the coarse particles at its end; their contributions to the moments
 are weighted by the time of the fine sub-step.
+
+Ohm's law reads the ion charge density and ion current one node beyond the level
+(:doc:`hybrid_ohm`), where the level ghost particles do not reach in full. There, the density and
+the charge flux are filled like the fields (hybrid): refined in space from the coarser level and
+interpolated in time between its values at the start and at the end of the coarse step. The ion
+current is averaged from this flux, as it is inside the level. Where the
+level ghost particles are complete, the fine level keeps its own particle values.
 
 
 .. _tagging-for-refinement:

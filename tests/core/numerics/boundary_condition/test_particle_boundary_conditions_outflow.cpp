@@ -91,15 +91,22 @@ struct OutflowFaceNodes : testing::Test
 
     // the face boxes and the corner boxes of the patch, ghost width 1, as SAMRAI gives them
     // (a face box also covers the cells in front of the neighbours along the face)
-    void applyAllFacesAndCorners(ParticleBoundaryStage const stage = ParticleBoundaryStage::Moments)
+    template<typename Fn>
+    void forFacesAndCorners(Fn&& fn) const
     {
         auto const lo = domainBox.lower, up = domainBox.upper;
-        apply(BoundaryLocation::XLower, {{lo[0] - 1, lo[1] - 1}, {lo[0] - 1, up[1] + 1}}, stage);
-        apply(BoundaryLocation::XUpper, {{up[0] + 1, lo[1] - 1}, {up[0] + 1, up[1] + 1}}, stage);
-        apply(BoundaryLocation::YLower, {{lo[0] - 1, lo[1] - 1}, {up[0] + 1, lo[1] - 1}}, stage);
-        apply(BoundaryLocation::YUpper, {{lo[0] - 1, up[1] + 1}, {up[0] + 1, up[1] + 1}}, stage);
+        using B = Box<int, 2>;
+        fn(BoundaryLocation::XLower, B{{lo[0] - 1, lo[1] - 1}, {lo[0] - 1, up[1] + 1}});
+        fn(BoundaryLocation::XUpper, B{{up[0] + 1, lo[1] - 1}, {up[0] + 1, up[1] + 1}});
+        fn(BoundaryLocation::YLower, B{{lo[0] - 1, lo[1] - 1}, {up[0] + 1, lo[1] - 1}});
+        fn(BoundaryLocation::YUpper, B{{lo[0] - 1, up[1] + 1}, {up[0] + 1, up[1] + 1}});
         for (auto const& corner : cornerBoxes())
-            apply(BoundaryLocation::XLower, corner, stage); // master location: any
+            fn(BoundaryLocation::XLower, corner); // master location: any
+    }
+
+    void applyAllFacesAndCorners(ParticleBoundaryStage const stage = ParticleBoundaryStage::Moments)
+    {
+        forFacesAndCorners([&](auto const loc, auto const& box) { apply(loc, box, stage); });
     }
 
     std::array<Box<int, 2>, 4> cornerBoxes() const
@@ -159,6 +166,36 @@ TYPED_TEST(OutflowFaceNodes, everyNodeReadsTheDensityAndTheFluxAfterTheFourFaces
             EXPECT_NEAR(density * bulkVel[c], this->F[c](i, j), this->tol * density)
                 << "F" << c << " node " << i << "," << j;
     });
+}
+
+
+// Ohm reads n and chargeFluxE one node beyond the patch (#1577): after the four faces mirror
+// them, every node of the arrays, ghosts and corners included, reads the uniform plasma
+TYPED_TEST(OutflowFaceNodes, theOhmMomentGhostsReadTheUniformPlasmaAfterTheMirror)
+{
+    auto& layout = this->layout;
+    UsableTensorField<2, 1> FE{"FE", layout, HybridQuantity::Vector::J};
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        FE[c].zero();
+        layout.evalOnBox(FE[c], [&](auto const... ij) { FE[c](ij...) = density * bulkVel[c]; });
+    }
+
+    this->applyAllFacesAndCorners();
+    this->forFacesAndCorners([&](auto const location, auto const& box) {
+        this->outflow.fillOhmMomentGhosts(*(&this->rho), FE, location, box, layout);
+    });
+
+    auto const checkAll = [&](auto const& field, double const expected, auto const& name) {
+        auto const shape = field.shape();
+        for (std::uint32_t i = 0; i < shape[0]; ++i)
+            for (std::uint32_t j = 0; j < shape[1]; ++j)
+                EXPECT_NEAR(expected, field(i, j), this->tol * density)
+                    << name << " node " << i << "," << j;
+    };
+    checkAll(this->rho, density, "n");
+    for (std::size_t c = 0; c < 3; ++c)
+        checkAll(FE[c], density * bulkVel[c], c);
 }
 
 

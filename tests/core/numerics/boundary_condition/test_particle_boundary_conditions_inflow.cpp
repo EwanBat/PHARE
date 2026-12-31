@@ -364,6 +364,57 @@ TEST_F(InflowMoments2D, momentsDepositsTheDensityAndTheFluxOfTheWind)
     EXPECT_NEAR(0., sum(moments.F[2]), 3. * sigma);
 }
 
+
+// Ohm reads n and chargeFluxE one node beyond the patch (#1577). The stock, 1 cell at
+// order 1, gives those nodes only part of their value, so the inflow face mirrors them across the
+// face like the outflow face (mirrorOhmMomentsAcrossFace): node face - k takes face + k (primal),
+// face - 1/2 - k takes face + 1/2 + k (dual along x). Values that differ at every node.
+TEST_F(InflowMoments2D, fillsTheOhmMomentGhostsByMirrorAcrossTheFace)
+{
+    Grid2D rhoE{"rhoE", HybridQuantity::Scalar::rho, layout.allocSize(HybridQuantity::Scalar::rho)};
+    UsableTensorField<2, 1> FE{"FE", layout, HybridQuantity::Vector::J};
+    auto const fill = [](auto& field) {
+        auto const shape = field.shape();
+        for (std::uint32_t i = 0; i < shape[0]; ++i)
+            for (std::uint32_t j = 0; j < shape[1]; ++j)
+                field(i, j) = 100. * i + j;
+    };
+    fill(rhoE);
+    for (std::size_t c = 0; c < 3; ++c)
+        fill(FE[c]);
+    auto const n0  = rhoE;
+    auto const Fx0 = FE[0];
+    auto const Fy0 = FE[1];
+
+    inflow.fillOhmMomentGhosts(*(&rhoE), FE, BoundaryLocation::XLower, ghostBox, layout);
+
+    auto const face   = layout.physicalStartIndex(QtyCentering::primal, Direction::X);
+    auto const ghost0 = layout.ghostStartIndex(QtyCentering::primal, Direction::X);
+    auto const first  = layout.physicalStartIndex(QtyCentering::dual, Direction::X);
+    auto const ghostD = layout.ghostStartIndex(QtyCentering::dual, Direction::X);
+    for (std::uint32_t j = 0; j < rhoE.shape()[1]; ++j)
+    {
+        for (std::uint32_t k = 1; k <= face - ghost0; ++k)
+            EXPECT_EQ(n0(face + k, j), rhoE(face - k, j)) << "n, k " << k << " j " << j;
+        EXPECT_EQ(n0(face, j), rhoE(face, j)) << "the face node is not touched, j " << j;
+    }
+    for (std::uint32_t j = 0; j < FE[1].shape()[1]; ++j) // F_y: primal along x, dual along y
+        for (std::uint32_t k = 1; k <= face - ghost0; ++k)
+            EXPECT_EQ(Fy0(face + k, j), FE[1](face - k, j)) << "F_y, k " << k << " j " << j;
+    for (std::uint32_t j = 0; j < FE[0].shape()[1]; ++j)
+        for (std::uint32_t k = 0; k < first - ghostD; ++k)
+            EXPECT_EQ(Fx0(first + k, j), FE[0](first - 1 - k, j)) << "F_x, k " << k << " j " << j;
+
+    // the other x face is not touched, and a corner box does nothing
+    auto const upper = layout.physicalEndIndex(QtyCentering::primal, Direction::X);
+    EXPECT_EQ(n0(upper + 1, 3), rhoE(upper + 1, 3));
+    fill(rhoE);
+    Box<int, 2> const corner{{-1, -1}, {-1, -1}};
+    inflow.fillOhmMomentGhosts(*(&rhoE), FE, BoundaryLocation::XLower, corner, layout);
+    for (std::uint32_t j = 0; j < rhoE.shape()[1]; ++j)
+        EXPECT_EQ(n0(ghost0, j), rhoE(ghost0, j)) << "corner box, j " << j;
+}
+
 // refined level: beyond the edge of the level, no same-level neighbour deposits the stock, so the
 // patch that owns those cells does. Cut to the patch as on the root level, the node where the edge
 // of the level meets the face would get 1/4 of its density from the stock instead of 1/2.

@@ -2,6 +2,7 @@
 #define PHARE_CORE_NUMERICS_BOUNDARY_CONDITION_PARTICLE_BOUNDARY_CONDITION_HPP
 
 #include "core/boundary/boundary_defs.hpp"
+#include "core/numerics/boundary_condition/ohm_moment_ghosts.hpp"
 #include "core/data/vecfield/vecfield.hpp"
 #include "core/numerics/moments/level_ghost_ownership.hpp"
 #include "core/utilities/box/box.hpp"
@@ -294,6 +295,29 @@ public:
                        BoundaryLocation const location, Box<int, dimension> const& ghostBox,
                        GridLayoutT const& gridLayout, double const time)
         = 0;
+
+    /**
+     * @brief Fill the total ion moments that Ohm's law reads one node beyond the face.
+     *
+     * Ohm's ideal term on a face node averages two B nodes, one of them beyond the face, where it
+     * reads the charge density and the charge flux averaged to the E nodes (#1577). Nothing is
+     * deposited there, or only a part (inflow stock). Called on every level once the moments of the
+     * step are complete. By default they are mirrored, all even: exact for a uniform plasma. A wall
+     * that reverses the normal flux must override it.
+     *
+     * @param chargeDensity total charge density of the ions on the patch.
+     * @param chargeFlux total charge flux of the ions, on the moment nodes, before that average.
+     * @param location the face that rules the box.
+     * @param ghostBox the box of ghost cells, in AMR indices.
+     * @param gridLayout the layout of the patch.
+     */
+    virtual void fillOhmMomentGhosts(FieldT& chargeDensity, vector_field_type& chargeFlux,
+                                     BoundaryLocation const location,
+                                     Box<int, dimension> const& ghostBox,
+                                     GridLayoutT const& gridLayout) const
+    {
+        mirrorOhmMomentsAcrossFace(chargeDensity, chargeFlux, location, ghostBox, gridLayout);
+    }
 };
 
 } // namespace PHARE::core
