@@ -513,8 +513,8 @@ namespace amr
          * (core::holdIncomingAlfvenWaveOnFaceNodes, open_face_alfven.hpp says why). Call it once
          * the ion moments are complete (border sums done), with @p B the total field the ions were
          * moved with. Local to each patch: a node patches share gets the same value from each.
-         * The charge flux on the E nodes is averaged again from the held one, so call this before
-         * fillIonMomentGhosts, which fills its ghosts.
+         * Call it before fillIonMomentGhosts, which fills the ghosts of the held charge flux and
+         * averages it to the E nodes, for Ohm's law.
          */
         void holdIncomingAlfvenWaves(IonsT& ions, VecFieldT& B, level_t& level) override
         {
@@ -535,7 +535,6 @@ namespace amr
                     if (touchesTheFace_(*patch, location))
                         core::holdIncomingAlfvenWaveOnFaceNodes(*openFaceStateAt_(location),
                                                                 location, layout, B, ionMoments);
-                ions.computeChargeFluxOnENodes(layout); // the one Ohm reads (#1577)
             }
         }
 
